@@ -79,7 +79,7 @@ tests/           Rule, sync, and browser acceptance checks
 
    The hook restricts new accounts. Each data request independently checks the session's verified Google identity against the configured owner. [Supabase Auth hook setup](https://supabase.com/docs/guides/auth/auth-hooks/before-user-created-hook)
 3. Create a Google OAuth web client. Register the Supabase Auth callback shown in Supabase, then enter the Google client credentials in the Supabase provider settings. Add the local and staging app return URLs to the Supabase redirect allowlist.
-4. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. These are public client settings. Store the Google client secret in Supabase. Add the same Vite variables to the staging build environment, then rebuild.
+4. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. For GitHub Pages, add these as repository variables under **Settings → Secrets and variables → Actions → Variables**, then run **Publish Habitivity to GitHub Pages**. Vite includes these public settings in the browser bundle. Use an `sb_publishable_` key and keep the Google client secret, Supabase secret or service-role key, and database password out of the frontend and repository. See [SETUP.md](SETUP.md) for redirect and export instructions.
 5. Deploy the production build to staging over HTTPS. Configure SPA fallback, register the staging URL in Auth, and check the installed app and offline reload from the production build. Use the same account and staging origin on both devices for the sync pilot.
 
 ## Build order and acceptance
