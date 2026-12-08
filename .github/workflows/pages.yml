@@ -25,9 +25,18 @@ jobs:
         id: pages
       - run: npm ci
       - run: npm test
-      - run: npm run build
+      - run: |
+          if [[ -n "$VITE_SUPABASE_URL" || -n "$VITE_SUPABASE_PUBLISHABLE_KEY" ]]; then
+            if [[ ! "$VITE_SUPABASE_URL" =~ ^https://[a-z0-9]+\.supabase\.co/?$ || ! "$VITE_SUPABASE_PUBLISHABLE_KEY" =~ ^sb_publishable_[A-Za-z0-9_-]+$ ]]; then
+              echo 'Configure a hosted Supabase project URL and an sb_publishable_ key, or leave both settings empty.' >&2
+              exit 1
+            fi
+          fi
+          npm run build
         env:
           HABITIVITY_BASE: ${{ steps.pages.outputs.base_path }}/
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
       - uses: actions/upload-pages-artifact@v4
         with:
           path: dist

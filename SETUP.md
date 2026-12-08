@@ -35,3 +35,5 @@ In the repository’s **Settings → Pages**, choose **GitHub Actions** as the s
 ## Optional cloud sync
 
 Follow **Setup and deployment** in [README.md](README.md). Apply the SQL migrations in filename order, configure your own Google account as the workspace owner, and provide the two Vite settings using `.env.example` as a reference. Rebuild after configuring them. For a workspace that already has the initial migration, apply `202612080002_one_time_schedules.sql` before using specific-date schedules in cloud mode.
+
+For GitHub Pages, add `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` as repository variables under **Settings → Secrets and variables → Actions → Variables**. Add the published app URL, including its project path and trailing slash, to the Supabase Auth redirect allowlist. Export activity from each browser that has local records before running the Pages workflow. The export preserves a separate copy of your history and is not imported automatically.
