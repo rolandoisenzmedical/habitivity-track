@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { Activity, ArrowLeft, ArrowRight, CalendarDays, Check, Circle, Cloud, CloudOff, Download, Gamepad2, LayoutGrid, ListChecks, LogOut, Pencil, Plus, Sparkles, Sprout, Undo2, X } from 'lucide-react'
 import { accountToday, colors, formatDay, goalChangeDate, goalOn, monday, scheduled, shift, stats, weekDays, weeklyQuest, type Goal, type Habit } from './domain'
 import { displayedLogs, emptyStore, exportActivity, load, offlineOwner, persist, queueChange, rememberOwner, remote, rpc, sync, withLog, type Store } from './data'
-import { Arcade, ChallengeCard, challengeStreak, dailyChallenge } from './arcade'
+import { Arcade, challengeStreak, dailyChallenge } from './arcade'
 import { ActivityOverview } from './activity'
 import { HabitIcon } from './habit-icon'
 import './style.css'
@@ -245,7 +245,7 @@ function App() {
   return <div className="shell">
     <aside className="sidebar">
       <a className="brand" href="#today"><img src={appMark} alt="" /> Habitivity</a>
-      <nav aria-label="Main navigation">{pages.map(({ label, icon: Icon }) => <a key={label} href={'#' + label.toLowerCase()} aria-current={page === label ? 'page' : undefined}><Icon size={19} aria-hidden="true"/>{label}</a>)}</nav>
+      <nav aria-label="Main navigation">{pages.map(({ label, icon: Icon }) => <a key={label} href={'#' + label.toLowerCase()} onClick={label === 'Today' ? () => selectDate('') : undefined} aria-current={page === label ? 'page' : undefined}><Icon size={19} aria-hidden="true"/>{label}</a>)}</nav>
       <div className="workspace">{online ? <Cloud size={18}/> : <CloudOff size={18}/>} {status}{remote && <button className="icon" disabled={busy || !online} aria-label="Sign out" onClick={() => { void remote?.auth.signOut({ scope: 'local' }).then(({ error }) => { if (error) setMessage(error.message) }) }}><LogOut size={17}/></button>}</div>
     </aside>
     <main className="content">
@@ -265,7 +265,6 @@ function App() {
         </div>
       })}</section>}
       {ready && page === 'Today' && <>
-        <ChallengeCard challenge={dailyChallenge(state.habits, logs, day)} isToday={day === today}/>
         <section className="week-panel" aria-label="Choose a date">
           <div className="section-heading"><h2>{formatDay(day, { month: 'long', year: 'numeric' })}</h2><div className="actions"><button className="icon" aria-label="Previous week" onClick={() => selectDate(shift(day, -7))}><ArrowLeft size={18}/></button><button className="icon" aria-label="Next week" onClick={() => selectDate(shift(day, 7))}><ArrowRight size={18}/></button><button onClick={() => selectDate('')}>Today</button></div></div>
           <div className="week">{weekDays.map((label, index) => {
@@ -293,6 +292,11 @@ function App() {
             <button className={'icon log' + (complete ? ' complete' : '')} disabled={day > today || busy} aria-label={result.goal.measure === 'check' ? (checkedOff ? 'Undo ' : 'Check off ') + habit.name : 'Log ' + habit.name} onClick={() => result.goal.measure === 'check' ? saveEntry(habit, day, checkedOff ? null : 1) : openEntry(habit, day)}><LogIcon size={21} aria-hidden="true"/></button>
           </article>
         })}</div>
+        {day === today && challenge.target > 0 && <a className="today-challenge-link" href="#arcade">
+          <Gamepad2 size={20} aria-hidden="true"/>
+          <span><strong>Daily check-in challenge</strong><small>{challenge.complete ? 'Cleared' : `${challenge.count} of ${challenge.target} check-ins`}</small></span>
+          <ArrowRight size={18} aria-hidden="true"/>
+        </a>}
       </>}
       {ready && page === 'Habits' && <><div className="section-heading list-title"><h2>Your habits</h2>{state.habits.length > 0 &&
         <button onClick={() => exportActivity(state)}><Download size={17} aria-hidden="true"/> Export activity</button>}</div>

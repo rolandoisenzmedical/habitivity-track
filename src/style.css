@@ -51,6 +51,9 @@ nav a:hover { background: #e6dff4; }
 .today-dot { position: absolute; bottom: 5px; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
 .list-title { margin: 30px 0 12px; }
 .list { display: grid; gap: 8px; }
+.today-challenge-link { display: flex; align-items: center; gap: 10px; min-height: 52px; margin-top: 14px; padding: 9px 13px; background: #eee6fa; color: #3e227f; border: 1px solid #d9c9ed; border-radius: 12px; }
+.today-challenge-link span { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.today-challenge-link:hover { border-color: var(--violet); }
 .habit-row { display: flex; align-items: center; gap: 12px; padding: 11px 14px; min-height: 72px; border-radius: 13px; border: 1px solid var(--line); background: var(--paper); }
 .habit-icon { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border-radius: 11px; background: #e2ebdc; color: #2e5744; }
 .habit-icon.blue { background: #daeaf5; color: #284f66; }
@@ -225,7 +228,8 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; }
   from { opacity: 0; transform: translateY(14px) scale(.91) rotate(-3deg); }
   to { opacity: 1; transform: none; }
 }
-@media (max-width: 720px) {
+@media (max-width: 720px), (max-height: 500px) and (max-width: 1000px) {
+  html { scroll-padding-bottom: calc(74px + env(safe-area-inset-bottom)); }
   .shell { grid-template-columns: minmax(0, 1fr); }
   .sidebar { position: static; height: auto; flex-direction: row; align-items: center; justify-content: space-between; padding: 10px 13px; border-right: 0; border-bottom: 1px solid var(--line); }
   .brand { padding: 0; }
@@ -234,9 +238,13 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; }
   nav { position: fixed; z-index: 2; inset: auto 0 0; margin: 0; background: #f0ece2; border-top: 1px solid var(--line); padding: 5px 8px calc(5px + env(safe-area-inset-bottom)); grid-template-columns: repeat(4, 1fr); }
   nav a { flex-direction: column; justify-content: center; gap: 2px; font-size: .74rem; padding: 0 4px; }
   .content { padding: 25px 13px calc(90px + env(safe-area-inset-bottom)); }
-  .top { margin-bottom: 20px; }
+  .top { margin-bottom: 14px; padding-bottom: 10px; }
   .week-panel { padding: 9px; }
   .week, .calendar { gap: 3px; }
+  .week button { min-height: 50px; }
+  .list-title { margin-top: 18px; }
+  dialog { max-height: 85vh; max-height: 85dvh; overflow-y: auto; overscroll-behavior: contain; }
+  dialog input:not([type="checkbox"]), dialog select, .progress-picker select { font-size: 16px; }
   .habit-row { padding: 8px; gap: 7px; }
   .challenge-card { grid-template-columns: minmax(0, 1fr) 88px; min-height: 150px; padding: 16px; gap: 7px; }
   .challenge-copy p { font-size: .82rem; }
@@ -257,6 +265,15 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; }
   .workspace > svg { display: none; }
   .tomorrow-card { grid-template-columns: minmax(0, 1fr); }
   .tomorrow-illustration { display: none; }
+}
+@media (max-height: 500px) and (max-width: 1000px) {
+  .sidebar { padding-block: 4px; }
+  .content { padding-top: 10px; }
+  .top { margin-bottom: 8px; padding-bottom: 6px; }
+  .top h1 { font-size: 2rem; }
+  .date { margin-bottom: 4px; }
+  .week button { min-height: 44px; }
+  .list-title { margin-top: 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .celebration { animation: none; }
