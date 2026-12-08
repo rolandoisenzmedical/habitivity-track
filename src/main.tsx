@@ -115,7 +115,10 @@ function App() {
   }, [])
   useEffect(() => {
     const update = () => { setOnline(navigator.onLine); setNow(new Date()) }
-    const onRoute = () => setPage(route())
+    const onRoute = () => {
+      setPage(route())
+      window.scrollTo(0, 0)
+    }
     const timer = setInterval(update, 15_000)
     window.addEventListener('online', update)
     window.addEventListener('offline', update)

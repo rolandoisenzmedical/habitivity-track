@@ -230,7 +230,7 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; }
 }
 @media (max-width: 720px), (max-height: 500px) and (max-width: 1000px) {
   html { scroll-padding-bottom: calc(74px + env(safe-area-inset-bottom)); }
-  .shell { grid-template-columns: minmax(0, 1fr); }
+  .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .sidebar { position: static; height: auto; flex-direction: row; align-items: center; justify-content: space-between; padding: 10px 13px; border-right: 0; border-bottom: 1px solid var(--line); }
   .brand { padding: 0; }
   .workspace { margin: 0; }
