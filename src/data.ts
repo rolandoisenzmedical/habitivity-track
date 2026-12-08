@@ -11,7 +11,8 @@ export function rememberOwner(owner: string | null) {
   if (owner) localStorage.setItem(offlineKey, owner)
   else localStorage.removeItem(offlineKey)
 }
-export type Store = { zone: string; habits: Habit[]; logs: Log[]; conflicts: Conflict[]; queue: Change[] }
+type PendingChange = Change & { attempted?: true }
+export type Store = { zone: string; habits: Habit[]; logs: Log[]; conflicts: Conflict[]; queue: PendingChange[] }
 export const emptyStore = (): Store => ({ zone: deviceZone, habits: [], logs: [], conflicts: [], queue: [] })
 
 function access<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
@@ -36,7 +37,7 @@ export async function persist(account: string, state: Store) {
 }
 export async function rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
   if (!remote) throw new Error('Cloud sync is unavailable.')
-  const { data, error } = await remote.rpc(name, args)
+  const { data, error } = await remote.rpc(name, args).abortSignal(AbortSignal.timeout(12_000))
   if (error) throw new Error(error.message)
   return data as T
 }
@@ -46,16 +47,36 @@ export function withLog(logs: Log[], log: Log) {
 export function displayedLogs(state: Store) {
   return state.queue.reduce((logs, change) => withLog(logs, { ...change, revision: change.base }), state.logs)
 }
+function sameEntry(first: Change, second: Change) {
+  return first.habit === second.habit && first.day === second.day
+}
+export function queueChange(queue: PendingChange[], change: Change) {
+  return [...queue.filter(item => item.attempted || !sameEntry(item, change)), change]
+}
 export async function sync(account: string) {
   let local = await load(account)
-  for (const change of local.queue) {
+  while (local.queue.length) {
+    const [pending] = local.queue
+    // Keep the original operation ID until the server acknowledges it, even after a dropped response.
+    if (!pending.attempted) {
+      local = { ...local, queue: [{ ...pending, attempted: true }, ...local.queue.slice(1)] }
+      await persist(account, local)
+    }
+    const { id, habit, day, value, base } = pending
+    const change = { id, habit, day, value, base }
     const result = await rpc<{ log?: Log; conflict?: Conflict }>('daymark_write_log', { change })
     const latest = await load(account)
+    const accepted = result.log
+    const conflict = result.conflict
     local = {
       ...latest,
-      queue: latest.queue.filter(item => item.id !== change.id),
-      logs: result.log ? withLog(latest.logs, result.log) : latest.logs,
-      conflicts: result.conflict ? [...latest.conflicts.filter(item => item.id !== result.conflict!.id), result.conflict] : latest.conflicts,
+      queue: latest.queue.filter(item => item.id !== change.id).map(item =>
+        accepted && !item.attempted && sameEntry(item, change) && item.base === base
+          ? { ...item, base: accepted.revision }
+          : item,
+      ),
+      logs: accepted ? withLog(latest.logs, accepted) : latest.logs,
+      conflicts: conflict ? [...latest.conflicts.filter(item => item.id !== conflict.id), conflict] : latest.conflicts,
     }
     await persist(account, local)
   }
@@ -65,4 +86,20 @@ export async function sync(account: string) {
   await persist(account, next)
   if ((await remote?.auth.getSession())?.data.session?.user.id === account) rememberOwner(account)
   return next
+}
+
+export function exportActivity(state: Store) {
+  const payload = {
+    format: 'habitivity-activity-v1',
+    exportedAt: new Date().toISOString(),
+    timeZone: state.zone,
+    habits: state.habits,
+    checkIns: displayedLogs(state).filter(log => log.value !== null).map(({ habit, day, value }) => ({ habit, day, value })),
+  }
+  const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'habitivity-activity.json'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

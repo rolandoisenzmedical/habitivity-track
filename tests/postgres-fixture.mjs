@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
 
 export async function testDatabase() {
@@ -14,7 +14,10 @@ export async function testDatabase() {
       create table auth.users (id uuid primary key, email text);
       create table auth.identities (user_id uuid, provider text, identity_data jsonb);
     `)
-    await db.exec(await readFile(new URL('../supabase/migrations/202612080001_daymark.sql', import.meta.url), 'utf8'))
+    const migrations = new URL('../supabase/migrations/', import.meta.url)
+    for (const file of (await readdir(migrations)).filter(name => name.endsWith('.sql')).sort()) {
+      await db.exec(await readFile(new URL(file, migrations), 'utf8'))
+    }
     const owner = crypto.randomUUID()
     const other = crypto.randomUUID()
     await db.exec(`

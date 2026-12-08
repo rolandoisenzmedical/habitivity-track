@@ -23,7 +23,11 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url)
   if (url.origin !== self.location.origin || request.method !== 'GET') return
   if (request.mode === 'navigate') {
-    event.respondWith(fetch(request).catch(async () => (await caches.match('/')) || Response.error()))
+    event.respondWith((async () => {
+      const response = await fetch(request).catch(() => undefined)
+      if (response && response.status < 500) return response
+      return (await caches.match('/')) || response || Response.error()
+    })())
   } else if (shell.includes(url.pathname) || url.pathname.startsWith('/assets/')) {
     // The precache fetch and a module script request can carry different Origin headers.
     event.respondWith(caches.open(CACHE).then(cache => cache.match(request, { ignoreVary: true })).then(hit => hit || fetch(request)))

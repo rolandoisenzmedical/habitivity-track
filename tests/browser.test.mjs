@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright-core'
 import { test } from 'node:test'
 import { build, preview } from 'vite'
@@ -8,7 +9,20 @@ const browserOptions = process.env.HABIT_BROWSER_PATH
   ? { executablePath: process.env.HABIT_BROWSER_PATH } : { channel: 'msedge' }
 
 test('create habits, log, edit history, and reopen the installed shell offline', { timeout: 45_000 }, async t => {
-  const server = process.env.HABIT_TEST_URL ? null : await preview({ preview: { host: '127.0.0.1', port: 0 } })
+  let unavailable = false
+  const server = process.env.HABIT_TEST_URL ? null : await preview({
+    preview: { host: '127.0.0.1', port: 0 },
+    plugins: [{
+      name: 'test-navigation-outage',
+      configurePreviewServer(server) {
+        server.middlewares.use((request, response, next) => {
+          if (!unavailable || request.url !== '/') return next()
+          response.writeHead(503, { 'Content-Type': 'text/plain' })
+          response.end('Service unavailable')
+        })
+      },
+    }],
+  })
   if (server) t.after(() => server.httpServer.close())
   const base = process.env.HABIT_TEST_URL ?? 'http://127.0.0.1:' + server.httpServer.address().port
   const browser = await chromium.launch(browserOptions)
@@ -21,28 +35,92 @@ test('create habits, log, edit history, and reopen the installed shell offline',
     await page.getByRole('button', { name: 'New habit' }).click()
     await page.getByRole('textbox', { name: 'Habit name' }).fill('Stretch')
     await page.getByRole('button', { name: 'Save habit' }).click()
-    await page.getByRole('button', { name: 'Check off Stretch' }).click()
+    await page.getByRole('link', { name: 'Arcade' }).click()
+    await page.getByRole('heading', { name: 'Next check-in' }).waitFor()
+    await page.getByText('Stretch', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Open check-in' }).click()
+    await page.getByRole('button', { name: 'Check off habit', exact: true }).click()
+    await page.getByRole('heading', { name: 'Challenge cleared!' }).waitFor()
+    await page.getByText('Day in a row', { exact: false }).waitFor()
+    await page.getByRole('link', { name: 'Today' }).click()
     await page.getByRole('button', { name: 'Undo Stretch' }).waitFor()
+    await page.getByText('Done', { exact: true }).waitFor()
     await page.getByRole('button', { name: 'New habit' }).click()
+    await page.getByText('Use a template', { exact: true }).click()
     await page.getByLabel('Start from a template').selectOption('Limit scrolling')
     await page.getByRole('button', { name: 'Save habit' }).click()
     await page.getByRole('button', { name: 'Log Limit scrolling' }).click()
+    await page.getByLabel('Recorded value').fill('30')
+    await page.getByRole('button', { name: 'Save check-in' }).click()
+    await page.getByRole('article').filter({ hasText: 'Limit scrolling' }).getByText('Done', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Log Limit scrolling' }).click()
     await page.getByLabel('Recorded value').fill('31')
     await page.getByRole('button', { name: 'Save check-in' }).click()
-    await page.getByText('Exceeded', { exact: true }).waitFor()
+    await page.getByText('Over limit', { exact: true }).waitFor()
     await page.getByRole('link', { name: 'Progress' }).click()
+    await page.getByRole('heading', { name: 'Overall activity' }).waitFor()
+    await page.getByRole('button', { name: '30 days' }).click()
+    assert.equal(await page.getByRole('button', { name: '30 days' }).getAttribute('aria-pressed'), 'true')
+    await page.getByRole('heading', { name: 'Check-ins by day' }).waitFor()
     await page.getByLabel('Habit', { exact: true }).selectOption({ label: 'Limit scrolling' })
-    await page.getByRole('button', { name: /Exceeded, recorded 31/ }).click()
+    await page.getByRole('button', { name: /Over limit, recorded 31/ }).click()
     await page.getByRole('button', { name: 'Confirm zero' }).click()
-    await page.getByRole('button', { name: /In progress, recorded 0/ }).waitFor()
+    await page.getByRole('button', { name: /Done, recorded 0/ }).waitFor()
     await page.getByRole('link', { name: 'Today' }).focus()
     await page.keyboard.press('Enter')
     await page.getByRole('heading', { name: 'Daily check-in' }).waitFor()
+    await page.getByRole('button', { name: 'New habit', exact: true }).click()
+    await page.getByRole('textbox', { name: 'Habit name' }).fill('Cycle to the park')
+    await page.getByLabel('Measurement').selectOption('distance')
+    await page.getByLabel('Unit', { exact: true }).fill('mi')
+    await page.getByLabel('Target (mi)').fill('4')
+    await page.getByLabel('Schedule').selectOption('weekends')
+    await page.getByLabel('Schedule').selectOption('days')
+    assert.equal(await page.getByRole('checkbox', { name: 'Sat' }).isChecked(), true)
+    assert.equal(await page.getByRole('checkbox', { name: 'Sun' }).isChecked(), true)
+    assert.equal(await page.getByRole('checkbox', { name: 'Mon' }).isChecked(), false)
+    await page.getByLabel('Schedule').selectOption({ label: 'Specific date' })
+    const tomorrow = await page.evaluate(() => {
+      const date = new Date()
+      date.setDate(date.getDate() + 1)
+      return new Intl.DateTimeFormat('sv-SE').format(date)
+    })
+    await page.getByLabel('Scheduled date').fill(tomorrow)
+    await page.getByRole('button', { name: 'Save habit' }).click()
+    await page.getByRole('dialog').waitFor({ state: 'hidden' })
+    assert.equal(await page.getByRole('heading', { name: 'Cycle to the park' }).count(), 0)
+    await page.getByRole('link', { name: 'Habits', exact: true }).click()
+    const exportReady = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Export activity' }).click()
+    const exported = JSON.parse(await readFile(await (await exportReady).path(), 'utf8'))
+    assert.equal(exported.format, 'habitivity-activity-v1')
+    assert.equal(exported.checkIns.length, 2)
+    assert.ok(exported.checkIns.some(entry => entry.value === 0))
+    await page.getByRole('article').filter({ hasText: 'Cycle to the park' }).getByRole('link').click()
+    await page.getByRole('heading', { name: 'Cycle to the park' }).waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Log Cycle to the park' }).isEnabled(), false)
+    await page.getByRole('button', { name: 'Today', exact: true }).click()
+    await page.getByRole('button', { name: 'New habit', exact: true }).click()
+    await page.getByRole('textbox', { name: 'Habit name' }).fill('Basketball practice')
+    await page.getByRole('button', { name: 'Save habit' }).click()
+    const basketball = page.getByRole('article').filter({ hasText: 'Basketball practice' })
+    await basketball.getByText('🏀', { exact: true }).waitFor()
+    await page.getByRole('link', { name: 'Habits', exact: true }).click()
+    await basketball.getByText('🏀', { exact: true }).waitFor()
+    await page.getByRole('link', { name: 'Today', exact: true }).click()
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
     await page.evaluate(() => navigator.serviceWorker.ready)
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
     const manifest = await page.request.get(base + '/manifest.webmanifest')
-    assert.equal((await manifest.json()).display, 'standalone')
+    const appManifest = await manifest.json()
+    assert.equal(appManifest.display, 'standalone')
+    assert.equal(appManifest.short_name, 'Habitivity')
+    if (server) {
+      unavailable = true
+      await page.reload()
+      await page.getByRole('button', { name: 'Undo Stretch' }).waitFor()
+      unavailable = false
+    }
     await context.setOffline(true)
     await page.reload()
     await page.getByRole('button', { name: 'Undo Stretch' }).waitFor({ timeout: 4000 }).catch(async error => {
@@ -104,6 +182,7 @@ test('two browser profiles queue and reconcile check-ins against PostgreSQL', { 
   const startProfile = async width => {
     const context = await browser.newContext({ viewport: { width, height: 850 }, timezoneId: 'UTC' })
     let disconnected = false
+    let dropWriteResponse = false
     await context.addInitScript(({ origin, key, session }) => {
       if (location.origin !== origin || localStorage.getItem('test-started')) return
       localStorage.setItem(key, JSON.stringify(session))
@@ -129,7 +208,12 @@ test('two browser profiles queue and reconcile check-ins against PostgreSQL', { 
           return rpc(name, ...requests[name](request.postDataJSON()))
         })
         transaction = query.then(() => {}, () => {})
-        await route.fulfill({ status: 200, headers, json: await query })
+        const result = await query
+        if (dropWriteResponse && name === 'write_log') {
+          dropWriteResponse = false
+          return route.abort('connectionreset')
+        }
+        await route.fulfill({ status: 200, headers, json: result })
       } catch (error) {
         await route.fulfill({ status: 403, headers, json: { message: error.message } })
       }
@@ -137,13 +221,19 @@ test('two browser profiles queue and reconcile check-ins against PostgreSQL', { 
     const page = await context.newPage()
     page.setDefaultTimeout(6000)
     await page.goto(base)
-    return { page, async setOffline(value) { disconnected = value; await context.setOffline(value) } }
+    return {
+      page,
+      dropNextWriteResponse() { dropWriteResponse = true },
+      async setOffline(value) { disconnected = value; await context.setOffline(value) },
+    }
   }
   const phone = await startProfile(375)
   await phone.page.getByRole('button', { name: 'New habit', exact: true }).click()
+  await phone.page.getByText('Use a template', { exact: true }).click()
   await phone.page.getByLabel('Start from a template').selectOption('Read')
   await phone.page.getByRole('button', { name: 'Save habit' }).click()
   await phone.page.getByRole('button', { name: 'Log Read' }).waitFor()
+  assert.equal(await phone.page.getByRole('article').filter({ hasText: 'Read' }).locator('.lucide-book-open').count(), 1)
   await phone.page.waitForFunction(() => navigator.serviceWorker.controller !== null)
   const desktop = await startProfile(1280)
   await desktop.page.getByRole('button', { name: 'Log Read' }).waitFor()
@@ -158,14 +248,27 @@ test('two browser profiles queue and reconcile check-ins against PostgreSQL', { 
   await record(phone.page, 15)
   await phone.page.reload()
   await phone.page.getByText('15 / 20', { exact: true }).waitFor()
+  const partial = phone.page.getByRole('article').filter({ hasText: 'Read' })
+  await partial.getByText('In progress', { exact: true }).waitFor()
+  assert.equal(await partial.locator('button.complete').count(), 0)
+  assert.equal(await partial.locator('button svg.lucide-pencil').count(), 1)
   await phone.page.getByText(/20 pages.*Pending sync/).waitFor()
   await record(desktop.page, 21)
+  assert.equal(await desktop.page.getByRole('article').filter({ hasText: 'Read' }).locator('button.complete svg.lucide-check').count(), 1)
   await phone.setOffline(false)
   await phone.page.getByText(/Other device: 21. This edit: 15/).waitFor()
   await phone.page.getByRole('button', { name: 'Keep this edit' }).click()
   await phone.page.getByText('15 / 20', { exact: true }).waitFor()
   await desktop.page.reload()
   await desktop.page.getByText('15 / 20', { exact: true }).waitFor()
+  phone.dropNextWriteResponse()
+  await record(phone.page, 16)
+  await phone.page.getByRole('button', { name: 'Retry sync' }).waitFor()
+  await record(phone.page, 17)
+  await phone.page.getByText(/20 pages.*Pending sync/).waitFor({ state: 'hidden' })
+  await desktop.page.reload()
+  await desktop.page.getByText('17 / 20', { exact: true }).waitFor()
+  assert.equal(await phone.page.getByRole('region', { name: 'Sync conflicts' }).count(), 0)
   await desktop.page.getByRole('button', { name: 'Sign out' }).click()
   await desktop.page.getByRole('button', { name: 'Continue with Google' }).waitFor()
   await desktop.page.evaluate(({ key, session }) => localStorage.setItem(key, JSON.stringify(session)), {

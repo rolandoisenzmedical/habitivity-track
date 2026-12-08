@@ -1,12 +1,15 @@
-# Habit Tracker
+# Habitivity
 
-Daymark is a mobile-first habit tracker for one person to use across a phone and computer. Use the local preview to try the app on one browser, or configure Supabase and Google to enable private cross-device sync.
+Habitivity is a mobile-first habit tracker for one person to use across a phone and computer. Use the local preview to try the app on one browser, or configure Supabase and Google to enable private cross-device sync.
+
+Start with the [device setup instructions](SETUP.md) or the [project handoff](HANDOFF.md).
 
 ## What v1 delivers
 
 - Create custom habits or start from a template. Track check-offs, counts, durations, or a custom unit such as pages or kilometers.
-- Set a **Build**, **Limit**, or **Quit** goal. Choose daily, selected weekdays, or one flexible weekly target.
+- Set a **Build**, **Limit**, or **Quit** goal. Choose every day, weekdays, weekends, your own combination of days, a weekly total, or a specific calendar date.
 - Check in from a daily list, correct past entries, review a progress calendar, and archive habits while keeping their history.
+- Play a daily check-in challenge, build a challenge streak, and open your next check-in directly from Arcade. The challenge counts up to three distinct scheduled check-ins per day, including explicit zeroes.
 - Sign in with your Google account. After an initial online sign-in and data load, log offline and sync when the app reconnects.
 - Install the web app from a supported browser. Closed-app notifications, health integrations, sharing, and native app-store releases are deferred.
 
@@ -14,11 +17,14 @@ Daymark is a mobile-first habit tracker for one person to use across a phone and
 
 1. Open the app and choose **Continue with Google**. Use the Google account configured as the owner.
 2. In **Habits**, choose **New habit**. Pick a template or enter a name, measurement, goal, schedule, and start date.
-3. In **Today**, use the week strip to select a date. Tap to check off a simple habit, enter a measured amount, or confirm zero for a limit or quit habit. A weekly goal shows the total so far, while each date retains its own entry.
-4. In **Progress**, choose a habit and select a calendar date to inspect or correct its log. Use **Habits** to edit the next goal or archive the habit.
-5. When offline, look for **Pending sync** beside saved entries. Reopen the app online to sync. If both devices edit the same date, compare the two saved values and choose which to keep.
 
-On phones, use bottom navigation. On wider screens, use the sidebar. The main views are **Today**, **Habits**, and **Progress**. Calendar cells use a label or symbol alongside color. Forms use visible labels, keyboard-accessible controls, and clear focus indicators.
+   Every habit offers the same measurement options, including check-off, count, time, distance, steps, elevation, volume, and custom units. Choose **Specific date** under **Schedule**, then pick a calendar date. From **Habits**, select its date to jump directly to that day's check-in.
+3. In **Today**, use the week strip to select a date. Tap to check off a simple habit, enter a measured amount, or confirm zero for a limit or quit habit. A weekly goal shows the total so far, while each date retains its own entry.
+4. In **Progress**, view check-ins, active days, goals reached, and habits logged over 7 or 30 days. Choose one habit to see its calendar and correct entries. Use **Habits** to edit the next goal or archive the habit.
+5. When offline, look for **Pending sync** beside saved entries. Reopen the app online to sync. If both devices edit the same date, compare the two saved values and choose which to keep.
+6. In **Habits**, choose **Export activity** to download a JSON copy of your habits, goals, and check-ins, including local changes still waiting to sync. The export works offline.
+
+On phones, use bottom navigation. On wider screens, use the sidebar. The main views are **Today**, **Habits**, **Progress**, and **Arcade**. Calendar cells use a label or symbol alongside color. Forms use visible labels, keyboard-accessible controls, and clear focus indicators.
 
 ## Goal and history rules
 
@@ -28,7 +34,7 @@ On phones, use bottom navigation. On wider screens, use the sidebar. The main vi
 | Limit | Total stays at or below the target | Scroll for at most 30 minutes on weekdays |
 | Quit | Total is zero and the period has an explicit check-in | Record zero cigarettes today |
 
-- A daily goal is evaluated only on scheduled dates. A weekly goal sums dated entries Monday through Sunday. Store the account's tracking time zone as an IANA identifier, initialized from the first device, so travel or a second device does not shift existing records.
+- A daily goal is evaluated only on scheduled dates. A weekly goal sums dated entries Monday through Sunday. A one-time goal is evaluated only on its chosen date. The account tracks dates in the time zone initialized from the first device.
 - A blank period remains unlogged. A recorded zero is a real check-in. Open periods display progress and flag exceeded limits immediately. Final results are scored after the period closes. The completion rate uses successful closed periods divided by eligible closed periods, with unlogged periods shown separately in history.
 - A target or schedule change starts at the next period boundary. When switching between daily and weekly, use the next Monday. Backfill uses the goal version effective on that date. An archive preserves entries and ends scheduling after the current goal period.
 

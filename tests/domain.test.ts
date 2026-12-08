@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { accountToday, goalChangeDate, monday, scheduled, stats, type Goal, type Habit, type Log } from '../src/domain.ts'
+import { accountToday, activitySummary, goalChangeDate, monday, scheduled, stats, type Goal, type Habit, type Log } from '../src/domain.ts'
 
 const date = '2026-12-08'
 const daily: Goal = { effective: '2026-12-01', mode: 'build', measure: 'check', target: 1, unit: 'times', cadence: 'daily', days: [] }
@@ -19,6 +19,13 @@ test('weekday goals and archives preserve only eligible history', () => {
   assert.equal(scheduled(reading, '2026-12-15'), false)
   assert.equal(stats(reading, date, '2026-12-09', [log(date, 20)])?.met, true)
 })
+test('a one-time goal appears only on the chosen calendar date', () => {
+  const once = habit({ cadence: 'once', date })
+  assert.equal(scheduled(once, '2026-12-07'), false)
+  assert.equal(scheduled(once, date), true)
+  assert.equal(scheduled(once, '2026-12-09'), false)
+  assert.equal(stats(once, date, '2026-12-09', [log(date, 1)])?.state, 'Done')
+})
 test('weekly check-offs combine distinct dates and roll over on Monday', () => {
   const weekly = habit({ cadence: 'weekly', target: 3 })
   const sunday = '2026-12-13'
@@ -35,13 +42,35 @@ test('zero is explicit and an open limit can be exceeded', () => {
   const limit = habit({ mode: 'limit', target: 30, measure: 'duration', unit: 'min' })
   assert.equal(stats(quit, date, '2026-12-09', [])?.state, 'Unlogged')
   assert.equal(stats(quit, date, '2026-12-09', [log(date, 0)])?.met, true)
-  assert.equal(stats(limit, date, date, [log(date, 31)])?.state, 'Exceeded')
+  assert.equal(stats(limit, date, date, [log(date, 31)])?.state, 'Over limit')
   assert.equal(stats(quit, date, date, [log(date, 0)])?.met, false)
+  assert.equal(stats(quit, date, date, [log(date, 0)])?.state, 'Done')
+  assert.equal(stats(limit, date, date, [])?.state, 'In progress')
+  assert.equal(stats(limit, date, date, [log(date, 30)])?.state, 'Done')
+  assert.equal(stats(limit, date, date, [log(date, 29.99)])?.state, 'Done')
+  assert.equal(stats(limit, date, '2026-12-09', [log(date, 30)])?.state, 'Done')
+  assert.equal(stats(habit(), date, date, [log(date, 1)])?.state, 'Done')
 })
 test('backfilled dates use their original target', () => {
   const reading = habit({ measure: 'custom', unit: 'pages', target: 20 })
   reading.goals.push({ ...reading.goals[0], effective: '2026-12-09', target: 30 })
   const entries = [log(date, 25), log('2026-12-09', 25)]
-  assert.equal(stats(reading, date, '2026-12-10', entries)?.state, 'Met')
+  assert.equal(stats(reading, date, '2026-12-10', entries)?.state, 'Done')
   assert.equal(stats(reading, '2026-12-09', '2026-12-10', entries)?.state, 'Missed')
+})
+test('overall activity counts explicit zeroes and deduplicates weekly goals', () => {
+  const weekly = habit({ cadence: 'weekly', target: 2 })
+  const quit = { ...habit({ cadence: 'once', date, mode: 'quit', measure: 'count', target: 0 }), id: 'quit' }
+  const logs = [
+    log('2026-12-07', 1),
+    log(date, 1),
+    { ...log(date, 0), habit: 'quit' },
+    { ...log('2026-12-07', 2), habit: 'quit' },
+  ]
+  const summary = activitySummary([weekly, quit], logs, date, 7)
+  assert.equal(summary.checkIns, 3)
+  assert.equal(summary.activeDays, 2)
+  assert.equal(summary.trackedHabits, 2)
+  assert.equal(summary.goalsReached, 2)
+  assert.equal(summary.daily.at(-1)?.count, 2)
 })

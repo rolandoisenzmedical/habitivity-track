@@ -37,6 +37,14 @@ test('Google owner isolation, goal versioning, idempotency and conflict resoluti
     assert.equal(final.logs.find((log: { day: string }) => log.day === day).value, 15)
     assert.equal(final.conflicts.length, 0)
     assert.deepEqual(final.habits[0].goals.map((goal: { target: number }) => goal.target), [20, 30])
+    const oneTime = { ...habit, id: crypto.randomUUID(), goals: [{ ...goal, cadence: 'once', date: day }] }
+    await rpc('save_habit', oneTime)
+    const onlyDate = { ...change, id: crypto.randomUUID(), habit: oneTime.id }
+    assert.equal((await rpc('write_log', onlyDate)).log.day, day)
+    const otherDate = { ...onlyDate, id: crypto.randomUUID(), day: today }
+    assert.equal((await rpc('write_log', otherDate)).conflict.day, today)
+    assert.equal((await rpc('snapshot', 'UTC')).logs.filter((log: { habit: string }) => log.habit === oneTime.id).length, 1)
+    await assert.rejects(rpc('save_habit', { ...oneTime, id: crypto.randomUUID(), goals: [{ ...goal, cadence: 'once' }] }), /scheduled date/)
     await useAccount(other)
     await assert.rejects(rpc('write_log', change), /restricted to its owner/)
   } finally {

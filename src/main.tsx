@@ -1,18 +1,50 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Activity, ArrowLeft, ArrowRight, CalendarDays, Check, Circle, Cloud, CloudOff, LayoutGrid, Leaf, ListChecks, LogOut, Plus, Sprout, Target, X } from 'lucide-react'
+import { Activity, ArrowLeft, ArrowRight, CalendarDays, Check, Circle, Cloud, CloudOff, Download, Gamepad2, LayoutGrid, ListChecks, LogOut, Pencil, Plus, Sparkles, Sprout, Undo2, X } from 'lucide-react'
 import { accountToday, colors, formatDay, goalChangeDate, goalOn, monday, scheduled, shift, stats, weekDays, type Goal, type Habit } from './domain'
-import { displayedLogs, emptyStore, load, offlineOwner, persist, rememberOwner, remote, rpc, sync, withLog, type Store } from './data'
+import { displayedLogs, emptyStore, exportActivity, load, offlineOwner, persist, queueChange, rememberOwner, remote, rpc, sync, withLog, type Store } from './data'
+import { Arcade, ChallengeCard, challengeStreak, dailyChallenge } from './arcade'
+import { ActivityOverview } from './activity'
+import { HabitIcon } from './habit-icon'
 import './style.css'
 
-const pages = [{ label: 'Today', icon: CalendarDays }, { label: 'Habits', icon: LayoutGrid }, { label: 'Progress', icon: Activity }] as const
+const pages = [{ label: 'Today', icon: CalendarDays }, { label: 'Habits', icon: LayoutGrid }, { label: 'Progress', icon: Activity }, { label: 'Arcade', icon: Gamepad2 }] as const
 function route() { return pages.find(page => page.label.toLowerCase() === location.hash.slice(1))?.label ?? 'Today' }
-const templates: { name: string; mode: Goal['mode']; measure: Goal['measure']; target: number; unit: string }[] = [
+type Measurement = Pick<Goal, 'measure' | 'target' | 'unit'>
+const templates: (Measurement & { name: string; mode: Goal['mode']; cadence?: Goal['cadence'] })[] = [
   { name: 'Read', mode: 'build', measure: 'custom', target: 20, unit: 'pages' },
   { name: 'Move outdoors', mode: 'build', measure: 'duration', target: 20, unit: 'min' },
+  { name: 'Hiking', mode: 'build', measure: 'custom', target: 5, unit: 'km', cadence: 'weekly' },
   { name: 'Limit scrolling', mode: 'limit', measure: 'duration', target: 30, unit: 'min' },
   { name: 'Smoke-free day', mode: 'quit', measure: 'count', target: 0, unit: 'times' },
 ]
+const measurements: { id: string; label: string; measure: Goal['measure']; unit: string }[] = [
+  { id: 'check', label: 'Check-off', measure: 'check', unit: 'times' },
+  { id: 'count', label: 'Count', measure: 'count', unit: 'times' },
+  { id: 'duration', label: 'Time', measure: 'duration', unit: 'min' },
+  { id: 'distance', label: 'Distance', measure: 'custom', unit: 'km' },
+  { id: 'steps', label: 'Steps', measure: 'custom', unit: 'steps' },
+  { id: 'elevation', label: 'Elevation gain', measure: 'custom', unit: 'm gained' },
+  { id: 'volume', label: 'Volume', measure: 'custom', unit: 'mL' },
+  { id: 'custom', label: 'Custom unit', measure: 'custom', unit: '' },
+]
+function measurementId(goal: Goal) {
+  return measurements.find(item => item.measure === goal.measure
+    && (item.measure !== 'custom' || item.unit === goal.unit))?.id ?? 'custom'
+}
+const weekdayPreset = [0, 1, 2, 3, 4]
+const weekendPreset = [5, 6]
+type ScheduleChoice = Goal['cadence'] | 'weekdays' | 'weekends'
+function scheduleChoice(goal: Goal): ScheduleChoice {
+  if (goal.cadence !== 'days') return goal.cadence
+  const days = [...goal.days].sort().join(',')
+  if (days === weekdayPreset.join(',')) return 'weekdays'
+  if (days === weekendPreset.join(',')) return 'weekends'
+  return 'days'
+}
+const scheduleLabels: Record<ScheduleChoice, string> = {
+  daily: 'Every day', days: 'Choose days', weekdays: 'Weekdays', weekends: 'Weekends', weekly: 'Weekly total', once: 'Specific date',
+}
 function goalText(goal: Goal) {
   if (goal.mode === 'quit') return 'Zero activity'
   if (goal.measure === 'check') return goal.cadence === 'weekly' ? goal.target + ' check-ins' : 'One check-in'
@@ -37,6 +69,8 @@ function App() {
   const [entry, setEntry] = useState<{ habit: Habit; day: string } | null>(null)
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
+  const [celebration, setCelebration] = useState('')
+  const celebrated = useRef(new Set<string>())
   const activeAccount = useRef(account)
   const sequence = useRef<Promise<unknown>>(Promise.resolve())
   activeAccount.current = account
@@ -57,6 +91,15 @@ function App() {
   }
   function show(owner: string, next: Store) {
     if (activeAccount.current === owner) setState(next)
+  }
+  async function refreshAccount(owner: string) {
+    try {
+      show(owner, await sync(owner))
+      if (activeAccount.current === owner) setMessage('')
+    } catch (error) {
+      show(owner, await load(owner))
+      throw error
+    }
   }
   useEffect(() => {
     if (!remote) return
@@ -96,8 +139,13 @@ function App() {
     return () => { current = false }
   }, [account])
   useEffect(() => {
+    if (!celebration) return
+    const timer = setTimeout(() => setCelebration(''), 3500)
+    return () => clearTimeout(timer)
+  }, [celebration])
+  useEffect(() => {
     if (!remote || !account || !online || !ready) return
-    const refresh = () => run(async () => show(account, await sync(account)))
+    const refresh = () => run(() => refreshAccount(account))
     refresh()
     window.addEventListener('focus', refresh)
     return () => window.removeEventListener('focus', refresh)
@@ -112,12 +160,19 @@ function App() {
       const base = current.logs.find(log => log.habit === habit.id && log.day === date)?.revision ?? 0
       const change = { id: crypto.randomUUID(), habit: habit.id, day: date, value: amount, base }
       const next = remote
-        ? { ...current, queue: [...current.queue.filter(item => item.habit !== habit.id || item.day !== date), change] }
+        ? { ...current, queue: queueChange(current.queue, change) }
         : { ...current, logs: withLog(current.logs, { ...change, revision: base + 1 }) }
       await persist(owner, next)
       show(owner, next)
       setEntry(null)
-      if (remote && navigator.onLine) show(owner, await sync(owner))
+      const celebrationKey = owner + ':' + date
+      if (date === today && amount !== null && !celebrated.current.has(celebrationKey)
+        && !dailyChallenge(current.habits, displayedLogs(current), date).complete
+        && dailyChallenge(next.habits, displayedLogs(next), date).complete) {
+        celebrated.current.add(celebrationKey)
+        setCelebration('Daily challenge cleared!')
+      }
+      if (remote && navigator.onLine) await refreshAccount(owner)
     })
   }
   function saveHabit(habit: Habit) {
@@ -127,7 +182,8 @@ function App() {
       if (activeAccount.current !== owner) return
       if (remote) {
         await rpc('daymark_save_habit', { draft: habit })
-        show(owner, await sync(owner))
+        setEditing(null)
+        await refreshAccount(owner)
       } else {
         const current = await load(owner)
         const habits = current.habits.some(item => item.id === habit.id)
@@ -146,17 +202,24 @@ function App() {
   }
   const needsNetwork = Boolean(remote && !online)
   const listed = state.habits.filter(habit => scheduled(habit, day))
-  const progressHabit = state.habits.find(habit => habit.id === selectedHabit) ?? state.habits[0]
+  const challenge = dailyChallenge(state.habits, logs, today)
+  const nextHabit = page === 'Arcade' && (challenge.remaining[0] ?? state.habits.find(habit => {
+    const result = stats(habit, today, today, logs)
+    return result?.goal.mode === 'build' && result.state === 'In progress'
+  }))
+  const nextGoal = nextHabit && goalOn(nextHabit, today)
+  const entryGoal = entry && goalOn(entry.habit, entry.day)
+  const progressHabit = state.habits.find(habit => habit.id === selectedHabit)
   const currentWeek = monday(day)
   const status = remote ? (!online ? 'Offline' : ready && state.queue.length ? 'Pending sync' : 'Private workspace') : 'Local preview'
 
-  if (!account) return <main className="signin"><img src="/mark.svg" alt="" /><h1>Daymark</h1><p>Your private habit tracker.</p>
+  if (!account) return <main className="signin"><img src="/mark.svg" alt="" /><h1>Habitivity</h1><p>Your private habit tracker.</p>
     <button className="primary" onClick={() => { void remote?.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin } }).then(({ error }) => { if (error) setMessage(error.message) }) }}>Continue with Google</button>
     {message && <p role="alert">{message}</p>}</main>
 
   return <div className="shell">
     <aside className="sidebar">
-      <a className="brand" href="#today"><img src="/mark.svg" alt="" /> Daymark</a>
+      <a className="brand" href="#today"><img src="/mark.svg" alt="" /> Habitivity</a>
       <nav aria-label="Main navigation">{pages.map(({ label, icon: Icon }) => <a key={label} href={'#' + label.toLowerCase()} aria-current={page === label ? 'page' : undefined}><Icon size={19} aria-hidden="true"/>{label}</a>)}</nav>
       <div className="workspace">{online ? <Cloud size={18}/> : <CloudOff size={18}/>} {status}{remote && <button className="icon" disabled={busy || !online} aria-label="Sign out" onClick={() => { void remote?.auth.signOut({ scope: 'local' }).then(({ error }) => { if (error) setMessage(error.message) }) }}><LogOut size={17}/></button>}</div>
     </aside>
@@ -164,7 +227,7 @@ function App() {
       <header className="top"><div><p className="date">{formatDay(today, { weekday: 'long', month: 'long', day: 'numeric' })}</p><h1>{page}</h1></div>
         <button className="primary" disabled={needsNetwork || !ready} onClick={() => setEditing('new')}><Plus size={19}/> New habit</button>
       </header>
-      {message && <div className="notice" role="alert"><span>{message}</span><div className="actions">{remote && online && <button disabled={busy || !ready} onClick={() => run(async () => { show(account, await sync(account)); setMessage('') })}>Retry sync</button>}<button className="icon" aria-label="Dismiss message" onClick={() => setMessage('')}><X size={18}/></button></div></div>}
+      {message && <div className="notice" role="alert"><span>{message}</span><div className="actions">{remote && online && <button disabled={busy || !ready} onClick={() => run(() => refreshAccount(account))}>Retry sync</button>}<button className="icon" aria-label="Dismiss message" onClick={() => setMessage('')}><X size={18}/></button></div></div>}
       {!ready && <p role="status">Loading your habits…</p>}
       {ready && state.conflicts.length > 0 && <section className="notice conflict" aria-label="Sync conflicts">{state.conflicts.map(conflict => {
         const current = state.logs.find(log => log.habit === conflict.habit && log.day === conflict.day) ?? conflict.previous
@@ -172,11 +235,12 @@ function App() {
           <p>Choose the value to keep. Other device: {String(current.value ?? 'cleared')}. This edit: {String(conflict.proposed ?? 'cleared')}.</p>
           <div className="actions">{[true, false].map(keep => <button key={String(keep)} disabled={needsNetwork || busy} onClick={() => run(async () => {
             await rpc('daymark_resolve', { conflict_id: conflict.id, keep_proposed: keep, expected: current.revision })
-            show(account, await sync(account))
+            await refreshAccount(account)
           })}>{keep ? 'Keep this edit' : 'Keep other value'}</button>)}</div>
         </div>
       })}</section>}
       {ready && page === 'Today' && <>
+        <ChallengeCard challenge={dailyChallenge(state.habits, logs, day)} isToday={day === today}/>
         <section className="week-panel" aria-label="Choose a date">
           <div className="section-heading"><h2>{formatDay(day, { month: 'long', year: 'numeric' })}</h2><div className="actions"><button className="icon" aria-label="Previous week" onClick={() => selectDate(shift(day, -7))}><ArrowLeft size={18}/></button><button className="icon" aria-label="Next week" onClick={() => selectDate(shift(day, 7))}><ArrowRight size={18}/></button><button onClick={() => selectDate('')}>Today</button></div></div>
           <div className="week">{weekDays.map((label, index) => {
@@ -189,26 +253,73 @@ function App() {
         <div className="list">{listed.map(habit => {
           const result = stats(habit, day, today, logs)!
           const logged = logs.find(log => log.habit === habit.id && log.day === day)?.value
+          const checkedOff = result.goal.measure === 'check' && logged === 1
+          const hasEntry = result.goal.measure === 'check' ? checkedOff : logged != null
+          const complete = hasEntry && result.state === 'Done'
+          const LogIcon = complete ? Check : result.goal.measure === 'check'
+            ? checkedOff ? Undo2 : Circle
+            : hasEntry ? Pencil : Plus
           const pending = state.queue.some(change => change.habit === habit.id && change.day === day)
-          return <article className="habit-row" key={habit.id}><span className={'habit-icon ' + habit.color}>{result.goal.mode === 'build' ? <Leaf size={21}/> : <Target size={21}/>}</span>
+          return <article className="habit-row" key={habit.id}><HabitIcon habit={habit} mode={result.goal.mode}/>
             <div className="habit-name"><h3>{habit.name}</h3><p>{goalText(result.goal)} {result.goal.cadence === 'weekly' ? '· weekly' : ''}{pending ? ' · Pending sync' : ''}</p></div>
             <div className="row-result"><strong>{result.total} / {result.goal.target}</strong><small>{result.state}</small></div>
-            <button className={'icon log ' + (logged != null ? 'logged' : '')} disabled={day > today || busy} aria-label={result.goal.measure === 'check' ? (logged ? 'Undo ' : 'Check off ') + habit.name : 'Log ' + habit.name} onClick={() => result.goal.measure === 'check' ? saveEntry(habit, day, logged ? null : 1) : openEntry(habit, day)}>{logged != null ? <Check size={21}/> : result.goal.measure === 'check' ? <Circle size={20}/> : <Plus size={21}/>}</button>
+            <button className={'icon log' + (complete ? ' complete' : '')} disabled={day > today || busy} aria-label={result.goal.measure === 'check' ? (checkedOff ? 'Undo ' : 'Check off ') + habit.name : 'Log ' + habit.name} onClick={() => result.goal.measure === 'check' ? saveEntry(habit, day, checkedOff ? null : 1) : openEntry(habit, day)}><LogIcon size={21} aria-hidden="true"/></button>
           </article>
         })}</div>
       </>}
-      {ready && page === 'Habits' && <><div className="section-heading list-title"><h2>Your habits</h2><span>{state.habits.length} total</span></div>
+      {ready && page === 'Habits' && <><div className="section-heading list-title"><h2>Your habits</h2>{state.habits.length > 0 &&
+        <button onClick={() => exportActivity(state)}><Download size={17} aria-hidden="true"/> Export activity</button>}</div>
         {!state.habits.length && <div className="empty"><ListChecks size={28}/><h3>No habits yet</h3><p>Add a habit to set your first goal.</p></div>}
         <div className="list">{state.habits.map(habit => {
-          const goal = goalOn(habit, today) ?? habit.goals[0]
-          return <article className="habit-row" key={habit.id}><span className={'habit-icon ' + habit.color}><Leaf size={20}/></span><div className="habit-name"><h3>{habit.name}</h3><p>{goalText(goal)} · {habit.archived ? 'Archived' : goal.cadence === 'days' ? 'Selected weekdays' : goal.cadence}</p></div><button disabled={needsNetwork || Boolean(habit.archived)} onClick={() => setEditing(habit)}>Edit</button></article>
+          const latest = habit.goals.at(-1)!
+          const goal = latest.cadence === 'once' ? latest : goalOn(habit, today) ?? latest
+          const occurrence = goal.cadence === 'once' && goal.date
+          return <article className="habit-row" key={habit.id}><HabitIcon habit={habit} mode={goal.mode}/><div className="habit-name"><h3>{habit.name}</h3><p>{goalText(goal)} · {habit.archived ? 'Archived' : occurrence
+            ? <a className="habit-date" href="#today" onClick={() => selectDate(occurrence)}>{formatDay(occurrence, { dateStyle: 'medium' })}</a>
+            : scheduleLabels[scheduleChoice(goal)]}</p></div><button disabled={needsNetwork || Boolean(habit.archived)} onClick={() => setEditing(habit)}>Edit</button></article>
         })}</div></>}
-      {ready && page === 'Progress' && (progressHabit
-        ? <Progress habit={progressHabit} habits={state.habits} choose={setSelectedHabit} today={today} logs={logs} openEntry={openEntry}/>
-        : <div className="empty"><Activity size={28}/><h3>No progress yet</h3><p>Create a habit to see its calendar here.</p></div>)}
+      {ready && page === 'Progress' && <>
+        {state.habits.length > 0 && <div className="progress-picker">
+          <label htmlFor="progress-habit">Habit</label>
+          <select id="progress-habit" value={progressHabit?.id ?? ''} onChange={event => setSelectedHabit(event.target.value)}>
+            <option value="">All habits</option>
+            {state.habits.map(habit => <option key={habit.id} value={habit.id}>{habit.name}</option>)}
+          </select>
+        </div>}
+        {progressHabit
+          ? <Progress key={progressHabit.id} habit={progressHabit} today={today} logs={logs} openEntry={openEntry}/>
+          : <ActivityOverview habits={state.habits} logs={logs} today={today}/>}
+      </>}
+      {ready && page === 'Arcade' && <Arcade challenge={challenge} streak={challengeStreak(state.habits, logs, today)}
+        next={nextHabit && nextGoal ? {
+          name: nextHabit.name,
+          goal: goalText(nextGoal),
+          isFollowUp: challenge.remaining.length === 0,
+          open: () => openEntry(nextHabit, today),
+        } : undefined} add={() => setEditing('new')} canAdd={!needsNetwork}/>}
     </main>
+    <div className="celebration-container" role="status" aria-live="polite">
+      {ready && celebration && <div className="celebration"><Sparkles size={20} aria-hidden="true"/>{celebration}</div>}
+    </div>
     {ready && editing && <Modal title={editing === 'new' ? 'New habit' : 'Edit habit'} close={() => setEditing(null)}><HabitForm habit={editing === 'new' ? undefined : editing} today={today} busy={busy || needsNetwork} save={saveHabit}/>{message && <p role="alert">{message}</p>}</Modal>}
-    {ready && entry && <Modal title={entry.habit.name} close={() => setEntry(null)}><form onSubmit={event => { event.preventDefault(); if (value !== '') saveEntry(entry.habit, entry.day, Number(value)) }}><p>{formatDay(entry.day, { dateStyle: 'full' })}</p><label>Recorded value {goalOn(entry.habit, entry.day)?.unit}<input required type="number" min="0" max={goalOn(entry.habit, entry.day)?.measure === 'check' ? 1 : 1_000_000_000} step={goalOn(entry.habit, entry.day)?.measure === 'check' ? 1 : '0.01'} value={value} onChange={event => setValue(event.target.value)} /></label><div className="actions"><button type="button" disabled={busy} onClick={() => saveEntry(entry.habit, entry.day, null)}>Clear entry</button>{goalOn(entry.habit, entry.day)?.mode !== 'build' && <button type="button" disabled={busy} onClick={() => saveEntry(entry.habit, entry.day, 0)}>Confirm zero</button>}<button className="primary" disabled={busy}>Save check-in</button></div>{message && <p role="alert">{message}</p>}</form></Modal>}
+    {ready && entry && entryGoal && <Modal title={entry.habit.name} close={() => setEntry(null)}>
+      <form onSubmit={event => {
+        event.preventDefault()
+        if (entryGoal.measure === 'check') saveEntry(entry.habit, entry.day, 1)
+        else if (value !== '') saveEntry(entry.habit, entry.day, Number(value))
+      }}>
+        <p>{formatDay(entry.day, { dateStyle: 'full' })}</p>
+        {entryGoal.measure !== 'check' && <label>Recorded value {entryGoal.unit}
+          <input required type="number" min="0" max={1_000_000_000} step="0.01" value={value} onChange={event => setValue(event.target.value)}/>
+        </label>}
+        <div className="actions">
+          {value !== '' && <button type="button" disabled={busy} onClick={() => saveEntry(entry.habit, entry.day, null)}>Clear entry</button>}
+          {entryGoal.mode !== 'build' && <button type="button" disabled={busy} onClick={() => saveEntry(entry.habit, entry.day, 0)}>Confirm zero</button>}
+          <button className="primary" disabled={busy}>{entryGoal.measure === 'check' ? 'Check off habit' : 'Save check-in'}</button>
+        </div>
+        {message && <p role="alert">{message}</p>}
+      </form>
+    </Modal>}
   </div>
 }
 
@@ -219,56 +330,95 @@ function Modal({ title, close, children }: { title: string; close: () => void; c
 }
 
 function HabitForm({ habit, today, busy, save }: { habit?: Habit; today: string; busy: boolean; save: (habit: Habit) => void }) {
+  const [habitId] = useState(() => habit?.id ?? crypto.randomUUID())
   const active = habit && (goalOn(habit, today) ?? habit.goals[0])
   const recent = habit?.goals.at(-1)
   const [name, setName] = useState(habit?.name ?? '')
   const [color, setColor] = useState(habit?.color ?? colors[0])
   const [goal, setGoal] = useState<Goal>(recent ?? { effective: today, mode: 'build', measure: 'check', target: 1, unit: 'times', cadence: 'daily', days: [0, 1, 2, 3, 4] })
   const [formError, setFormError] = useState('')
+  const [templateName, setTemplateName] = useState('')
+  const [measurement, setMeasurement] = useState(measurementId(goal))
+  const [schedule, setSchedule] = useState(scheduleChoice(goal))
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!name.trim() || (goal.cadence === 'days' && !goal.days.length) || (goal.measure === 'custom' && !goal.unit.trim())) {
-      setFormError('Enter a name and unit, and select at least one weekday for a weekday schedule.')
+    if (!name.trim() || (goal.cadence === 'days' && !goal.days.length) || !goal.unit.trim()) {
+      setFormError('Enter a name and unit, and select at least one day for a custom schedule.')
       return
     }
     const next: Goal = { ...goal, days: [...goal.days].sort(), unit: goal.unit.trim(), target: goal.mode === 'quit' ? 0 : goal.measure === 'check' && goal.cadence !== 'weekly' ? 1 : goal.target }
+    if (next.cadence !== 'once') delete next.date
+    else if (!habit && next.date) next.effective = next.date < today ? next.date : today
+    if (next.cadence === 'once' && !next.date) {
+      setFormError('Choose the date for this one-time habit.')
+      return
+    }
     const different = !recent || Object.keys(next).some(key => key !== 'effective' && JSON.stringify(next[key as keyof Goal]) !== JSON.stringify(recent[key as keyof Goal]))
     let goals = habit?.goals ?? []
     if (!habit) goals = [next]
     else if (different && active) {
       next.effective = recent && recent.effective > today && recent === active ? recent.effective : goalChangeDate(today, active, next)
+      if (next.date && next.date < next.effective) {
+        setFormError('Choose a date on or after ' + formatDay(next.effective, { dateStyle: 'long' }) + ' to change this goal.')
+        return
+      }
       goals = [...goals.filter(version => version.effective <= today && version.effective < next.effective), next]
     }
-    save({ id: habit?.id ?? crypto.randomUUID(), name: name.trim(), color, archived: habit?.archived ?? null, goals })
+    save({ id: habitId, name: name.trim(), color, archived: habit?.archived ?? null, goals })
   }
   return <form onSubmit={submit}>
-    {!habit && <label>Start from a template<select defaultValue="" onChange={event => {
+    <label>Habit name<input required placeholder="e.g. Practice drums" maxLength={80} value={name} onChange={event => setName(event.target.value)}/></label>
+    {!habit && <details className="habit-options"><summary>Use a template</summary><label>Start from a template<select value={templateName} onChange={event => {
       const template = templates.find(item => item.name === event.target.value)
-      if (template) { setName(template.name); setGoal({ ...goal, mode: template.mode, measure: template.measure, target: template.target, unit: template.unit }) }
-    }}><option value="">Custom habit</option>{templates.map(template => <option key={template.name}>{template.name}</option>)}</select></label>}
-    <label>Habit name<input required maxLength={80} value={name} onChange={event => setName(event.target.value)}/></label>
+      setTemplateName(event.target.value)
+      if (template) {
+        setName(template.name)
+        const next = { ...goal, mode: template.mode, measure: template.measure, target: template.target, unit: template.unit, cadence: template.cadence ?? 'daily' }
+        setMeasurement(measurementId(next))
+        setSchedule(scheduleChoice(next))
+        setGoal(next)
+      }
+    }}><option value="">Custom habit</option>{templates.map(template => <option key={template.name}>{template.name}</option>)}</select></label></details>}
     <div className="form-grid"><label>Goal type<select value={goal.mode} onChange={event => {
       const mode = event.target.value as Goal['mode']
+      if (mode !== 'build' && goal.measure === 'check') setMeasurement('count')
       setGoal({ ...goal, mode, target: mode === 'quit' ? 0 : Math.max(1, goal.target), measure: mode === 'build' ? goal.measure : goal.measure === 'check' ? 'count' : goal.measure })
     }}><option value="build">Build</option><option value="limit">Limit</option><option value="quit">Quit</option></select></label>
-    <label>Measurement<select value={goal.measure} onChange={event => {
-      const measure = event.target.value as Goal['measure']
-      setGoal({ ...goal, measure, unit: measure === 'duration' ? 'min' : measure === 'custom' ? '' : 'times' })
-    }}>{goal.mode === 'build' && <option value="check">Check-off</option>}<option value="count">Count</option><option value="duration">Minutes</option><option value="custom">Custom unit</option></select></label></div>
-    <label>Schedule<select value={goal.cadence} onChange={event => setGoal({ ...goal, cadence: event.target.value as Goal['cadence'] })}><option value="daily">Every day</option><option value="days">Selected weekdays</option><option value="weekly">Weekly total</option></select></label>
-    {goal.cadence === 'days' && <fieldset><legend>Weekdays</legend><div className="weekday-form">{weekDays.map((label, index) => <label key={label}><input type="checkbox" checked={goal.days.includes(index)} onChange={event => setGoal({ ...goal, days: event.target.checked ? [...goal.days, index] : goal.days.filter(day => day !== index) })}/>{label}</label>)}</div></fieldset>}
-    <div className="form-grid">{goal.mode !== 'quit' && (goal.measure !== 'check' || goal.cadence === 'weekly') && <label>Target<input required type="number" min={goal.mode === 'limit' ? '0' : goal.measure === 'check' ? '1' : '0.01'} max={goal.measure === 'check' ? 7 : 1_000_000_000} step={goal.measure === 'check' ? 1 : '0.01'} value={Number.isNaN(goal.target) ? '' : goal.target} onChange={event => setGoal({ ...goal, target: event.target.valueAsNumber })}/></label>}
-    {goal.measure === 'custom' && <label>Unit<input required maxLength={24} value={goal.unit} onChange={event => setGoal({ ...goal, unit: event.target.value })}/></label>}
-    {!habit && <label>Start date<input required type="date" value={goal.effective} onChange={event => setGoal({ ...goal, effective: event.target.value })}/></label>}
-    <label>Color<select value={color} onChange={event => setColor(event.target.value)}>{colors.map(option => <option key={option}>{option}</option>)}</select></label></div>
+    <label>Measurement<select value={measurement} onChange={event => {
+      const choice = measurements.find(item => item.id === event.target.value)!
+      setMeasurement(choice.id)
+      setGoal({ ...goal, measure: choice.measure, unit: choice.unit })
+    }}>{measurements.filter(item => goal.mode === 'build' || item.measure !== 'check').map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label></div>
+    <div className="form-grid">
+      <label>Schedule<select value={schedule} onChange={event => {
+        const choice = event.target.value as ScheduleChoice
+        setSchedule(choice)
+        const preset = choice === 'weekdays' ? weekdayPreset : choice === 'weekends' ? weekendPreset : undefined
+        const cadence = choice === 'weekdays' || choice === 'weekends' ? 'days' : choice
+        setGoal({ ...goal, cadence, days: preset ?? goal.days, date: cadence === 'once' ? goal.date ?? today : undefined })
+      }}>
+        <option value="daily">Every day</option><option value="weekdays">Weekdays (Mon–Fri)</option>
+        <option value="weekends">Weekends (Sat–Sun)</option><option value="days">Choose days</option>
+        <option value="weekly">Weekly total</option><option value="once">Specific date</option>
+      </select></label>
+      {goal.cadence === 'once' && <label>Scheduled date<input required type="date" value={goal.date ?? ''} onChange={event => setGoal({ ...goal, date: event.target.value })}/></label>}
+    </div>
+    {schedule === 'days' && <fieldset><legend>Days to repeat</legend><div className="weekday-form">{weekDays.map((label, index) => <label key={label}><input type="checkbox" checked={goal.days.includes(index)} onChange={event => setGoal({ ...goal, days: event.target.checked ? [...goal.days, index] : goal.days.filter(day => day !== index) })}/>{label}</label>)}</div></fieldset>}
+    <div className="form-grid">{goal.mode !== 'quit' && (goal.measure !== 'check' || goal.cadence === 'weekly') && <label>{goal.mode === 'limit' ? 'Maximum' : 'Target'}{goal.unit ? ` (${goal.unit})` : ''}<input required type="number" min={goal.mode === 'limit' ? '0' : goal.measure === 'check' ? '1' : '0.01'} max={goal.measure === 'check' ? 7 : 1_000_000_000} step={goal.measure === 'check' ? 1 : '0.01'} value={Number.isNaN(goal.target) ? '' : goal.target} onChange={event => setGoal({ ...goal, target: event.target.valueAsNumber })}/></label>}
+    {goal.measure !== 'check' && <label>Unit<input required maxLength={24} value={goal.unit} onChange={event => setGoal({ ...goal, unit: event.target.value })}/></label>}</div>
+    <details className="habit-options"><summary>More settings</summary><div className="form-grid">
+      {!habit && goal.cadence !== 'once' && <label>Start date<input required type="date" value={goal.effective} onChange={event => setGoal({ ...goal, effective: event.target.value })}/></label>}
+      <label>Color<select value={color} onChange={event => setColor(event.target.value)}>{colors.map(option => <option key={option}>{option}</option>)}</select></label>
+    </div></details>
     {habit && <p>Goal changes apply from the next day or week. Past goals stay in your history.</p>}
     {formError && <p role="alert">{formError}</p>}
     <div className="actions">{habit && !habit.archived && <button type="button" disabled={busy} onClick={() => save({ ...habit, archived: active?.cadence === 'weekly' ? shift(monday(today), 7) : shift(today, 1) })}>Archive habit</button>}<button className="primary" disabled={busy}>Save habit</button></div>
   </form>
 }
 
-function Progress({ habit, habits, choose, today, logs, openEntry }: { habit: Habit; habits: Habit[]; choose: (id: string) => void; today: string; logs: ReturnType<typeof displayedLogs>; openEntry: (habit: Habit, day: string) => void }) {
-  const [month, setMonth] = useState(today.slice(0, 7) + '-01')
+function Progress({ habit, today, logs, openEntry }: { habit: Habit; today: string; logs: ReturnType<typeof displayedLogs>; openEntry: (habit: Habit, day: string) => void }) {
+  const oneTimeDate = habit.goals.at(-1)?.date
+  const [month, setMonth] = useState((oneTimeDate ?? today).slice(0, 7) + '-01')
   const first = monday(month)
   const days = Array.from({ length: 42 }, (_, index) => shift(first, index))
   const monthPeriods = new Map(days.filter(day => day.startsWith(month.slice(0, 7))).map(day => stats(habit, day, today, logs)).filter(result => result?.closed).map(result => [result!.start, result!]))
@@ -278,14 +428,15 @@ function Progress({ habit, habits, choose, today, logs, openEntry }: { habit: Ha
     date.setUTCMonth(date.getUTCMonth() + step)
     setMonth(date.toISOString().slice(0, 10))
   }
-  return <><div className="progress-controls"><div className="progress-select"><label htmlFor="progress-habit">Habit</label><select id="progress-habit" value={habit.id} onChange={event => choose(event.target.value)}>{habits.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div><div><strong>{monthPeriods.size ? Math.round(met / monthPeriods.size * 100) + '%' : '—'}</strong><p>{met} of {monthPeriods.size} closed goals met</p></div></div>
+  return <><div className="progress-controls"><div><strong>{monthPeriods.size ? Math.round(met / monthPeriods.size * 100) + '%' : '—'}</strong><p>{met} of {monthPeriods.size} closed goals met</p></div></div>
     <section className="week-panel"><div className="section-heading"><h2>{formatDay(month, { month: 'long', year: 'numeric' })}</h2><div className="actions"><button className="icon" aria-label="Previous month" onClick={() => changeMonth(-1)}><ArrowLeft size={18}/></button><button className="icon" aria-label="Next month" onClick={() => changeMonth(1)}><ArrowRight size={18}/></button></div></div>
     <div className="calendar">{weekDays.map(day => <small key={day}>{day}</small>)}{days.map(day => {
       const result = stats(habit, day, today, logs)
       const log = logs.find(item => item.habit === habit.id && item.day === day)
-      const symbol = result?.met ? '✓' : result?.state === 'Missed' || result?.state === 'Exceeded' ? '×' : result?.state === 'Unlogged' ? '·' : '–'
-      return <button key={day} disabled={!result || day > today} className={result?.met ? 'met' : ''} aria-label={formatDay(day, { dateStyle: 'full' }) + ', ' + (result?.state ?? 'Rest day') + (log?.value != null ? ', recorded ' + log.value : '')} onClick={() => openEntry(habit, day)}><strong>{Number(day.slice(-2))}</strong><span>{symbol} {log?.value ?? ''}</span></button>
-    })}</div><p className="legend">✓ Met &nbsp; × Missed or exceeded &nbsp; · Unlogged &nbsp; – Rest or open</p></section></>
+      const done = result?.state === 'Done'
+      const symbol = done ? '✓' : result?.state === 'Missed' || result?.state === 'Over limit' ? '×' : result?.state === 'Unlogged' ? '·' : '–'
+      return <button key={day} disabled={!result || day > today} className={done ? 'met' : ''} aria-label={formatDay(day, { dateStyle: 'full' }) + ', ' + (result?.state ?? 'Rest day') + (log?.value != null ? ', recorded ' + log.value : '')} onClick={() => openEntry(habit, day)}><strong>{Number(day.slice(-2))}</strong><span>{symbol} {log?.value ?? ''}</span></button>
+    })}</div><p className="legend">✓ Done &nbsp; × Missed or over limit &nbsp; · Unlogged &nbsp; – Rest, scheduled, or in progress</p></section></>
 }
 
 createRoot(document.getElementById('root')!).render(<App/>)

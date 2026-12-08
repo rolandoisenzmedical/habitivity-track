@@ -1,1 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="104" fill="#24483b"/><path d="m128 254 86 86 172-172" fill="none" stroke="#e7f2c8" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Habitivity</title>
+  <rect width="512" height="512" rx="104" fill="#5030a3"/>
+  <path d="M155 354V158m0 117 76 75 123-133" fill="none" stroke="#d7fa76" stroke-width="43" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="354" cy="155" r="21" fill="#d9c6ff"/>
+</svg>
