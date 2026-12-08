@@ -8,6 +8,9 @@ import { ActivityOverview } from './activity'
 import { HabitIcon } from './habit-icon'
 import './style.css'
 
+const appBase = import.meta.env.BASE_URL
+const appRoot = new URL(appBase, location.origin).href
+const appMark = appBase + 'mark.svg'
 const pages = [{ label: 'Today', icon: CalendarDays }, { label: 'Habits', icon: LayoutGrid }, { label: 'Progress', icon: Activity }, { label: 'Arcade', icon: Gamepad2 }] as const
 function route() { return pages.find(page => page.label.toLowerCase() === location.hash.slice(1))?.label ?? 'Today' }
 type Measurement = Pick<Goal, 'measure' | 'target' | 'unit'>
@@ -235,13 +238,13 @@ function App() {
   const currentWeek = monday(day)
   const status = remote ? (!online ? 'Offline' : ready && state.queue.length ? 'Pending sync' : 'Private workspace') : 'Local preview'
 
-  if (!account) return <main className="signin"><img src="/mark.svg" alt="" /><h1>Habitivity</h1><p>Your private habit tracker.</p>
-    <button className="primary" onClick={() => { void remote?.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin } }).then(({ error }) => { if (error) setMessage(error.message) }) }}>Continue with Google</button>
+  if (!account) return <main className="signin"><img src={appMark} alt="" /><h1>Habitivity</h1><p>Your private habit tracker.</p>
+    <button className="primary" onClick={() => { void remote?.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: appRoot } }).then(({ error }) => { if (error) setMessage(error.message) }) }}>Continue with Google</button>
     {message && <p role="alert">{message}</p>}</main>
 
   return <div className="shell">
     <aside className="sidebar">
-      <a className="brand" href="#today"><img src="/mark.svg" alt="" /> Habitivity</a>
+      <a className="brand" href="#today"><img src={appMark} alt="" /> Habitivity</a>
       <nav aria-label="Main navigation">{pages.map(({ label, icon: Icon }) => <a key={label} href={'#' + label.toLowerCase()} aria-current={page === label ? 'page' : undefined}><Icon size={19} aria-hidden="true"/>{label}</a>)}</nav>
       <div className="workspace">{online ? <Cloud size={18}/> : <CloudOff size={18}/>} {status}{remote && <button className="icon" disabled={busy || !online} aria-label="Sign out" onClick={() => { void remote?.auth.signOut({ scope: 'local' }).then(({ error }) => { if (error) setMessage(error.message) }) }}><LogOut size={17}/></button>}</div>
     </aside>
@@ -491,5 +494,5 @@ function Progress({ habit, today, logs, openEntry }: { habit: Habit; today: stri
 
 createRoot(document.getElementById('root')!).render(<App/>)
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  void navigator.serviceWorker.register('/sw.js').catch(console.error)
+  void navigator.serviceWorker.register(appBase + 'sw.js').catch(console.error)
 }

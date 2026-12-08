@@ -28,6 +28,10 @@ If Windows PowerShell cannot find `npm`, use the installed command's full path. 
 2. Open the HTTPS address in your mobile browser while online. Use the browser’s home-screen or install option where available.
 3. Open the app once while online before relying on it offline. Local-mode records are stored separately in each browser. To sync them across devices, configure Google and Supabase before use.
 
+### GitHub Pages
+
+In the repository’s **Settings → Pages**, choose **GitHub Actions** as the source. Then run **Publish Habitivity to GitHub Pages** from the **Actions** tab on `main`. Open the HTTPS URL shown by the completed workflow on your phone. The Pages build uses local mode. GitHub plan and site visibility rules apply to private repositories.
+
 ## Optional cloud sync
 
 Follow **Setup and deployment** in [README.md](README.md). Apply the SQL migrations in filename order, configure your own Google account as the workspace owner, and provide the two Vite settings using `.env.example` as a reference. Rebuild after configuring them. For a workspace that already has the initial migration, apply `202612080002_one_time_schedules.sql` before using specific-date schedules in cloud mode.
