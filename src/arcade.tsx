@@ -1,5 +1,5 @@
-import { Check, CircleArrowRight, Flame, Sparkles, Trophy, Zap } from 'lucide-react'
-import { scheduled, shift, type Habit, type Log } from './domain'
+import { ArrowUpRight, Award, Check, CircleArrowRight, Flag, Flame, Lock, Sparkles, Sunrise, Trophy, Zap } from 'lucide-react'
+import { formatDay, scheduled, shift, type Habit, type Log, type weeklyQuest } from './domain'
 
 export function dailyChallenge(habits: Habit[], logs: Log[], day: string) {
   const available = habits.filter(habit => scheduled(habit, day))
@@ -47,12 +47,50 @@ export function ChallengeCard({ challenge, isToday }: { challenge: Challenge; is
   </section>
 }
 
-export function Arcade({ challenge, streak, next, add, canAdd }: {
+function QuestCard({ quest }: { quest: ReturnType<typeof weeklyQuest> }) {
+  const { week, count, target, unlocked } = quest
+  const cleared = count >= target
+  return <section className="quest-card" aria-labelledby="weekly-quest-title">
+    <div className="quest-main">
+      <span className="quest-label"><Flag size={16} aria-hidden="true"/> Weekly quest</span>
+      <h2 id="weekly-quest-title">Five goals, one week</h2>
+      <p className="quest-dates">{formatDay(week, { month: 'short', day: 'numeric' })} – {formatDay(shift(week, 6), { month: 'short', day: 'numeric' })}</p>
+      <p role="status">{cleared ? 'Quest cleared!' : `${count} of ${target} goals reached`}</p>
+      <div className="quest-track" role="progressbar" aria-label="Weekly quest progress" aria-valuenow={Math.min(count, target)} aria-valuemin={0} aria-valuemax={target}>
+        {Array.from({ length: target }, (_, index) => <span key={index} className={index < count ? 'quest-step filled' : 'quest-step'} aria-hidden="true">
+          {index < count ? <Check size={16}/> : index + 1}
+        </span>)}
+      </div>
+      <details className="quest-rules"><summary>What counts?</summary><p>Build goals count when reached. Limit and quit goals count when their period closes. A weekly goal counts once.</p></details>
+    </div>
+    <div className={'quest-reward' + (unlocked ? ' unlocked' : '')}>
+      <Award size={42} strokeWidth={1.7} aria-hidden="true"/>
+      <strong>Trailblazer</strong>
+      <small>{unlocked ? 'Badge unlocked' : <><Lock size={13} aria-hidden="true"/> Locked reward</>}</small>
+    </div>
+  </section>
+}
+
+export function Arcade({ challenge, quest, streak, next, tomorrow, add, canAdd }: {
   challenge: Challenge; streak: number
+  quest: ReturnType<typeof weeklyQuest>
   next?: { name: string; goal: string; isFollowUp: boolean; open: () => void }
+  tomorrow: { date: string; suggestion?: { name: string; step: string }; open: () => void }
   add: () => void; canAdd: boolean
 }) {
   return <>
+    <QuestCard quest={quest}/>
+    <section className="tomorrow-card" aria-labelledby="tomorrow-title">
+      <div className="tomorrow-copy">
+        <p className="tomorrow-date"><Sunrise size={19} aria-hidden="true"/> {formatDay(tomorrow.date, { weekday: 'long', month: 'short', day: 'numeric' })}</p>
+        <h2 id="tomorrow-title">Tomorrow</h2>
+        {tomorrow.suggestion
+          ? <p><strong>{tomorrow.suggestion.name}</strong><br/>{tomorrow.suggestion.step}</p>
+          : <p>You have a rest day on the calendar.</p>}
+        <button className="secondary" onClick={tomorrow.open}>Preview tomorrow <ArrowUpRight size={16} aria-hidden="true"/></button>
+      </div>
+      <div className="tomorrow-illustration" aria-hidden="true"><span/><span/><span/></div>
+    </section>
     <ChallengeCard challenge={challenge} isToday />
     <div className="arcade-grid">
       <section className="arcade-panel">
@@ -72,5 +110,6 @@ export function Arcade({ challenge, streak, next, add, canAdd }: {
         <p>{streak ? `${streak === 1 ? 'Day' : 'Days'} in a row with the challenge cleared. Rest days are skipped.` : 'Clear a daily challenge to start your streak.'}</p>
       </section>
     </div>
+
   </>
 }

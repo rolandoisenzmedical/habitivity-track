@@ -1,11 +1,28 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { accountToday, activitySummary, goalChangeDate, monday, scheduled, stats, type Goal, type Habit, type Log } from '../src/domain.ts'
+import { accountToday, activitySummary, goalChangeDate, monday, scheduled, stats, weeklyQuest, type Goal, type Habit, type Log } from '../src/domain.ts'
 
 const date = '2026-12-08'
 const daily: Goal = { effective: '2026-12-01', mode: 'build', measure: 'check', target: 1, unit: 'times', cadence: 'daily', days: [] }
 const habit = (fields: Partial<Goal> = {}): Habit => ({ id: 'reading', name: 'Reading', color: 'sage', archived: null, goals: [{ ...daily, ...fields }] })
 const log = (day: string, value: number): Log => ({ habit: 'reading', day, value, revision: 1 })
+
+test('weekly quest counts reached goals once, waits for limits to close, and retains earned rewards', () => {
+  const weekly = habit({ cadence: 'weekly', target: 2 })
+  const daily = { ...habit({ measure: 'custom', target: 5 }), id: 'daily' }
+  const limit = { ...habit({ mode: 'limit', measure: 'count', target: 0 }), id: 'limit' }
+  const entries = [
+    log('2026-12-07', 1), log(date, 1),
+    { ...log('2026-12-07', 5), habit: daily.id },
+    { ...log(date, 3), habit: daily.id },
+    { ...log('2026-12-09', 5), habit: daily.id },
+    { ...log('2026-12-07', 0), habit: limit.id },
+    { ...log(date, 0), habit: limit.id },
+  ]
+  assert.deepEqual(weeklyQuest([weekly, daily, limit], entries, date), { week: '2026-12-07', count: 3, target: 5, unlocked: false })
+  assert.deepEqual(weeklyQuest([weekly, daily, limit], entries, '2026-12-09'), { week: '2026-12-07', count: 5, target: 5, unlocked: true })
+  assert.deepEqual(weeklyQuest([weekly, daily, limit], entries, '2026-12-14'), { week: '2026-12-14', count: 0, target: 5, unlocked: true })
+})
 
 test('today uses the account time zone around midnight', () => {
   const clock = new Date('2026-12-08T16:00:00Z')

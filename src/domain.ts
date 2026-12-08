@@ -93,3 +93,34 @@ export function activitySummary(habits: Habit[], logs: Log[], today: string, day
     }),
   }
 }
+
+export function weeklyQuest(habits: Habit[], logs: Log[], today: string) {
+  const target = 5
+  const week = monday(today)
+  const completedByWeek = new Map<string, number>()
+  const byHabit = new Map<string, Log[]>()
+  for (const log of logs) {
+    if (log.value === null || log.day > today) continue
+    const entries = byHabit.get(log.habit)
+    if (entries) entries.push(log)
+    else byHabit.set(log.habit, [log])
+  }
+  for (const habit of habits) {
+    const entries = byHabit.get(habit.id)
+    if (!entries) continue
+    const evaluated = new Set<string>()
+    for (const entry of entries) {
+      if (!scheduled(habit, entry.day)) continue
+      const goal = goalOn(habit, entry.day)
+      const start = goal.cadence === 'weekly' ? monday(entry.day) : entry.day
+      if (evaluated.has(start)) continue
+      evaluated.add(start)
+      const result = stats(habit, entry.day, today, entries)
+      if (result?.state !== 'Done' || (goal.mode !== 'build' && !result.closed)) continue
+      const earnedWeek = monday(start)
+      completedByWeek.set(earnedWeek, (completedByWeek.get(earnedWeek) ?? 0) + 1)
+    }
+  }
+  const count = completedByWeek.get(week) ?? 0
+  return { week, count, target, unlocked: [...completedByWeek.values()].some(total => total >= target) }
+}

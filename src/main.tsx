@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Activity, ArrowLeft, ArrowRight, CalendarDays, Check, Circle, Cloud, CloudOff, Download, Gamepad2, LayoutGrid, ListChecks, LogOut, Pencil, Plus, Sparkles, Sprout, Undo2, X } from 'lucide-react'
-import { accountToday, colors, formatDay, goalChangeDate, goalOn, monday, scheduled, shift, stats, weekDays, type Goal, type Habit } from './domain'
+import { accountToday, colors, formatDay, goalChangeDate, goalOn, monday, scheduled, shift, stats, weekDays, weeklyQuest, type Goal, type Habit } from './domain'
 import { displayedLogs, emptyStore, exportActivity, load, offlineOwner, persist, queueChange, rememberOwner, remote, rpc, sync, withLog, type Store } from './data'
 import { Arcade, ChallengeCard, challengeStreak, dailyChallenge } from './arcade'
 import { ActivityOverview } from './activity'
@@ -68,6 +68,7 @@ function App() {
   const [editing, setEditing] = useState<Habit | 'new' | null>(null)
   const [entry, setEntry] = useState<{ habit: Habit; day: string } | null>(null)
   const [value, setValue] = useState('')
+  const [entryMode, setEntryMode] = useState<'add' | 'set'>('set')
   const [busy, setBusy] = useState(false)
   const [celebration, setCelebration] = useState('')
   const celebrated = useRef(new Set<string>())
@@ -151,14 +152,19 @@ function App() {
     return () => window.removeEventListener('focus', refresh)
   }, [account, online, ready])
 
-  function saveEntry(habit: Habit, date: string, amount: number | null) {
+  function saveEntry(habit: Habit, date: string, amount: number | null, add = false) {
     const owner = account
     if (!owner) return
     run(async () => {
       const current = await load(owner)
       if (activeAccount.current !== owner) return
       const base = current.logs.find(log => log.habit === habit.id && log.day === date)?.revision ?? 0
-      const change = { id: crypto.randomUUID(), habit: habit.id, day: date, value: amount, base }
+      const previous = add ? displayedLogs(current).find(log => log.habit === habit.id && log.day === date)?.value ?? 0 : 0
+      const nextValue = amount === null ? null : (Math.round(previous * 100) + Math.round(amount * 100)) / 100
+      if (nextValue !== null && (!Number.isFinite(nextValue) || nextValue < 0 || nextValue > 1_000_000_000)) {
+        throw new Error('Enter a value that keeps the recorded total between 0 and 1,000,000,000.')
+      }
+      const change = { id: crypto.randomUUID(), habit: habit.id, day: date, value: nextValue, base }
       const next = remote
         ? { ...current, queue: queueChange(current.queue, change) }
         : { ...current, logs: withLog(current.logs, { ...change, revision: base + 1 }) }
@@ -195,9 +201,13 @@ function App() {
       setEditing(null)
     })
   }
-  function openEntry(habit: Habit, date: string) {
+  function openEntry(habit: Habit, date: string, editHistory = false) {
     const previous = logs.find(log => log.habit === habit.id && log.day === date)?.value
-    setValue(previous == null ? '' : String(previous))
+    const goal = goalOn(habit, date)
+    const add = !editHistory && goal?.mode === 'build' && goal.measure !== 'check' && previous != null
+    setEntryMode(add ? 'add' : 'set')
+    setValue(add || previous == null ? '' : String(previous))
+    setMessage('')
     setEntry({ habit, day: date })
   }
   const needsNetwork = Boolean(remote && !online)
@@ -208,7 +218,19 @@ function App() {
     return result?.goal.mode === 'build' && result.state === 'In progress'
   }))
   const nextGoal = nextHabit && goalOn(nextHabit, today)
+  const nextProgress = nextHabit && stats(nextHabit, today, today, logs)
+  const tomorrowDate = shift(today, 1)
+  const tomorrowHabits = page === 'Arcade' ? state.habits.filter(habit => scheduled(habit, tomorrowDate)) : []
+  const tomorrowHabit = tomorrowHabits.find(habit => habit.id === (nextHabit && nextHabit.id))
+    ?? tomorrowHabits.find(habit => goalOn(habit, tomorrowDate).mode === 'build') ?? tomorrowHabits[0]
+  const tomorrowGoal = tomorrowHabit && goalOn(tomorrowHabit, tomorrowDate)
   const entryGoal = entry && goalOn(entry.habit, entry.day)
+  const recordedEntry = entry && logs.find(log => log.habit === entry.habit.id && log.day === entry.day)?.value
+  const entryStats = entry && stats(entry.habit, entry.day, today, logs)
+  const draftAmount = value.trim() ? Number(value) : NaN
+  const draftTotal = entryStats && Number.isFinite(draftAmount) && draftAmount >= 0
+    ? Math.round((entryStats.total + draftAmount - (entryMode === 'set' ? recordedEntry || 0 : 0)) * 100) / 100
+    : null
   const progressHabit = state.habits.find(habit => habit.id === selectedHabit)
   const currentWeek = monday(day)
   const status = remote ? (!online ? 'Offline' : ready && state.queue.length ? 'Pending sync' : 'Private workspace') : 'Local preview'
@@ -261,7 +283,9 @@ function App() {
             : hasEntry ? Pencil : Plus
           const pending = state.queue.some(change => change.habit === habit.id && change.day === day)
           return <article className="habit-row" key={habit.id}><HabitIcon habit={habit} mode={result.goal.mode}/>
-            <div className="habit-name"><h3>{habit.name}</h3><p>{goalText(result.goal)} {result.goal.cadence === 'weekly' ? '· weekly' : ''}{pending ? ' · Pending sync' : ''}</p></div>
+            <div className="habit-name"><h3>{habit.name}</h3><p>{goalText(result.goal)} {result.goal.cadence === 'weekly' ? '· weekly' : ''}{pending ? ' · Pending sync' : ''}</p>
+              {result.goal.mode === 'build' && result.goal.measure !== 'check' && result.state === 'In progress' && result.total > 0 && <progress className="habit-progress" aria-label={habit.name + ' goal progress'} max={result.goal.target} value={result.total}/>}
+            </div>
             <div className="row-result"><strong>{result.total} / {result.goal.target}</strong><small>{result.state}</small></div>
             <button className={'icon log' + (complete ? ' complete' : '')} disabled={day > today || busy} aria-label={result.goal.measure === 'check' ? (checkedOff ? 'Undo ' : 'Check off ') + habit.name : 'Log ' + habit.name} onClick={() => result.goal.measure === 'check' ? saveEntry(habit, day, checkedOff ? null : 1) : openEntry(habit, day)}><LogIcon size={21} aria-hidden="true"/></button>
           </article>
@@ -287,16 +311,30 @@ function App() {
           </select>
         </div>}
         {progressHabit
-          ? <Progress key={progressHabit.id} habit={progressHabit} today={today} logs={logs} openEntry={openEntry}/>
+          ? <Progress key={progressHabit.id} habit={progressHabit} today={today} logs={logs} openEntry={(habit, date) => openEntry(habit, date, true)}/>
           : <ActivityOverview habits={state.habits} logs={logs} today={today}/>}
       </>}
-      {ready && page === 'Arcade' && <Arcade challenge={challenge} streak={challengeStreak(state.habits, logs, today)}
+      {ready && page === 'Arcade' && <Arcade challenge={challenge} quest={weeklyQuest(state.habits, logs, today)} streak={challengeStreak(state.habits, logs, today)}
         next={nextHabit && nextGoal ? {
           name: nextHabit.name,
-          goal: goalText(nextGoal),
+          goal: nextProgress && nextProgress.total > 0 && nextGoal.mode === 'build'
+            ? `${nextProgress.total} / ${nextGoal.target} ${nextGoal.unit}${nextGoal.cadence === 'weekly' ? ' this week' : ''}`
+            : goalText(nextGoal),
           isFollowUp: challenge.remaining.length === 0,
           open: () => openEntry(nextHabit, today),
-        } : undefined} add={() => setEditing('new')} canAdd={!needsNetwork}/>}
+        } : undefined}
+        tomorrow={{
+          date: tomorrowDate,
+          suggestion: tomorrowHabit && tomorrowGoal ? {
+            name: tomorrowHabit.name,
+            step: tomorrowGoal.measure === 'check'
+              ? 'Do one check-in when you have a moment.'
+              : tomorrowGoal.cadence === 'weekly'
+                ? 'Make one entry toward your weekly goal.'
+                : `Start with one check-in. Your goal is ${goalText(tomorrowGoal).toLowerCase()}.`,
+          } : undefined,
+          open: () => { selectDate(tomorrowDate); location.hash = 'today' },
+        }} add={() => setEditing('new')} canAdd={!needsNetwork}/>}
     </main>
     <div className="celebration-container" role="status" aria-live="polite">
       {ready && celebration && <div className="celebration"><Sparkles size={20} aria-hidden="true"/>{celebration}</div>}
@@ -306,14 +344,26 @@ function App() {
       <form onSubmit={event => {
         event.preventDefault()
         if (entryGoal.measure === 'check') saveEntry(entry.habit, entry.day, 1)
-        else if (value !== '') saveEntry(entry.habit, entry.day, Number(value))
+        else if (value !== '') saveEntry(entry.habit, entry.day, Number(value), entryMode === 'add')
       }}>
         <p>{formatDay(entry.day, { dateStyle: 'full' })}</p>
-        {entryGoal.measure !== 'check' && <label>Recorded value {entryGoal.unit}
-          <input required type="number" min="0" max={1_000_000_000} step="0.01" value={value} onChange={event => setValue(event.target.value)}/>
+        {entryStats && entryGoal.mode === 'build' && entryGoal.measure !== 'check' && <div className="entry-progress">
+          <p>{entryStats.total} / {entryGoal.target} {entryGoal.unit} {entryGoal.cadence === 'weekly' ? 'this week' : 'logged'}</p>
+          <progress className="habit-progress" aria-label={draftTotal === null ? 'Current goal progress' : 'Progress after saving'} value={Math.min(draftTotal ?? entryStats.total, entryGoal.target)} max={entryGoal.target}/>
+          {draftTotal !== null && draftTotal !== entryStats.total && <p className="entry-estimate">After saving: {draftTotal} / {entryGoal.target} {entryGoal.unit}</p>}
+        </div>}
+        {recordedEntry != null && entryGoal.mode === 'build' && entryGoal.measure !== 'check' && <div className="actions" role="group" aria-label="Check-in mode">
+          {(['add', 'set'] as const).map(mode => <button key={mode} type="button" aria-pressed={entryMode === mode} onClick={() => {
+            if (entryMode === mode) return
+            setEntryMode(mode)
+            setValue(mode === 'set' ? String(recordedEntry) : '')
+          }}>{mode === 'add' ? 'Add progress' : 'Set total'}</button>)}
+        </div>}
+        {entryGoal.measure !== 'check' && <label>{entryMode === 'add' ? 'Amount to add' : 'Recorded value'} {entryGoal.unit}
+          <input required type="number" min={entryMode === 'add' ? '0.01' : '0'} max={1_000_000_000} step="0.01" value={value} onChange={event => setValue(event.target.value)}/>
         </label>}
         <div className="actions">
-          {value !== '' && <button type="button" disabled={busy} onClick={() => saveEntry(entry.habit, entry.day, null)}>Clear entry</button>}
+          {entryMode === 'set' && recordedEntry != null && <button type="button" disabled={busy} onClick={() => saveEntry(entry.habit, entry.day, null)}>Clear entry</button>}
           {entryGoal.mode !== 'build' && <button type="button" disabled={busy} onClick={() => saveEntry(entry.habit, entry.day, 0)}>Confirm zero</button>}
           <button className="primary" disabled={busy}>{entryGoal.measure === 'check' ? 'Check off habit' : 'Save check-in'}</button>
         </div>
