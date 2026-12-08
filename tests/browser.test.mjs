@@ -1,0 +1,177 @@
+import assert from 'node:assert/strict'
+import { chromium } from 'playwright-core'
+import { test } from 'node:test'
+import { build, preview } from 'vite'
+import { testDatabase } from './postgres-fixture.mjs'
+
+const browserOptions = process.env.HABIT_BROWSER_PATH
+  ? { executablePath: process.env.HABIT_BROWSER_PATH } : { channel: 'msedge' }
+
+test('create habits, log, edit history, and reopen the installed shell offline', { timeout: 45_000 }, async t => {
+  const server = process.env.HABIT_TEST_URL ? null : await preview({ preview: { host: '127.0.0.1', port: 0 } })
+  if (server) t.after(() => server.httpServer.close())
+  const base = process.env.HABIT_TEST_URL ?? 'http://127.0.0.1:' + server.httpServer.address().port
+  const browser = await chromium.launch(browserOptions)
+  try {
+    const context = await browser.newContext({ viewport: { width: 375, height: 810 } })
+    const page = await context.newPage()
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.goto(base)
+    await page.getByRole('button', { name: 'New habit' }).click()
+    await page.getByRole('textbox', { name: 'Habit name' }).fill('Stretch')
+    await page.getByRole('button', { name: 'Save habit' }).click()
+    await page.getByRole('button', { name: 'Check off Stretch' }).click()
+    await page.getByRole('button', { name: 'Undo Stretch' }).waitFor()
+    await page.getByRole('button', { name: 'New habit' }).click()
+    await page.getByLabel('Start from a template').selectOption('Limit scrolling')
+    await page.getByRole('button', { name: 'Save habit' }).click()
+    await page.getByRole('button', { name: 'Log Limit scrolling' }).click()
+    await page.getByLabel('Recorded value').fill('31')
+    await page.getByRole('button', { name: 'Save check-in' }).click()
+    await page.getByText('Exceeded', { exact: true }).waitFor()
+    await page.getByRole('link', { name: 'Progress' }).click()
+    await page.getByLabel('Habit', { exact: true }).selectOption({ label: 'Limit scrolling' })
+    await page.getByRole('button', { name: /Exceeded, recorded 31/ }).click()
+    await page.getByRole('button', { name: 'Confirm zero' }).click()
+    await page.getByRole('button', { name: /In progress, recorded 0/ }).waitFor()
+    await page.getByRole('link', { name: 'Today' }).focus()
+    await page.keyboard.press('Enter')
+    await page.getByRole('heading', { name: 'Daily check-in' }).waitFor()
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+    await page.evaluate(() => navigator.serviceWorker.ready)
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
+    const manifest = await page.request.get(base + '/manifest.webmanifest')
+    assert.equal((await manifest.json()).display, 'standalone')
+    await context.setOffline(true)
+    await page.reload()
+    await page.getByRole('button', { name: 'Undo Stretch' }).waitFor({ timeout: 4000 }).catch(async error => {
+      const observed = await page.evaluate(async () => ({
+        url: location.href,
+        body: document.body.innerText,
+        cache: await Promise.all((await caches.keys()).map(async name => (await (await caches.open(name)).keys()).map(request => request.url))),
+      }))
+      throw new Error(JSON.stringify({ observed, errors }), { cause: error })
+    })
+    await page.getByRole('button', { name: 'Undo Stretch' }).click()
+    await page.getByRole('button', { name: 'Check off Stretch' }).waitFor()
+    await page.reload()
+    await page.getByRole('button', { name: 'Check off Stretch' }).waitFor()
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+test('two browser profiles queue and reconcile check-ins against PostgreSQL', { timeout: 70_000 }, async t => {
+  const cloudUrl = 'https://daymark-test.supabase.co'
+  const storageKey = 'sb-daymark-test-auth-token'
+  const outDir = '.cloud-test-dist'
+  await build({
+    define: {
+      'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(cloudUrl),
+      'import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY': JSON.stringify('browser-test-key'),
+    },
+    build: { outDir },
+    logLevel: 'silent',
+  })
+  const server = await preview({ build: { outDir }, preview: { host: '127.0.0.1', port: 0 } })
+  t.after(() => server.httpServer.close())
+  const base = 'http://127.0.0.1:' + server.httpServer.address().port
+  const { db, owner, other, useAccount, rpc } = await testDatabase()
+  t.after(() => db.close())
+  const browser = await chromium.launch(browserOptions)
+  t.after(() => browser.close())
+
+  const sessions = new Map()
+  for (const id of [owner, other]) {
+    const token = 'test-' + id
+    sessions.set(token, {
+      access_token: token,
+      refresh_token: token,
+      expires_at: Math.floor(Date.now() / 1000) + 3600,
+      token_type: 'bearer',
+      user: { id, aud: 'authenticated', app_metadata: { provider: 'google' }, user_metadata: {} },
+    })
+  }
+  const requests = {
+    snapshot: body => [body.zone],
+    save_habit: body => [body.draft],
+    write_log: body => [body.change],
+    resolve: body => [body.conflict_id, body.keep_proposed, body.expected],
+  }
+  let transaction = Promise.resolve()
+  const startProfile = async width => {
+    const context = await browser.newContext({ viewport: { width, height: 850 }, timezoneId: 'UTC' })
+    let disconnected = false
+    await context.addInitScript(({ origin, key, session }) => {
+      if (location.origin !== origin || localStorage.getItem('test-started')) return
+      localStorage.setItem(key, JSON.stringify(session))
+      localStorage.setItem('test-started', 'true')
+    }, { origin: base, key: storageKey, session: sessions.get('test-' + owner) })
+    await context.route(cloudUrl + '/**', async route => {
+      if (disconnected) return route.abort('internetdisconnected')
+      const request = route.request()
+      const session = sessions.get((await request.headerValue('authorization'))?.replace(/^Bearer /i, ''))
+      const headers = {
+        'access-control-allow-origin': base,
+        'access-control-allow-headers': '*',
+        'access-control-allow-methods': 'POST, OPTIONS',
+      }
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
+      const endpoint = new URL(request.url()).pathname
+      if (endpoint === '/auth/v1/logout') return route.fulfill({ status: 204, headers })
+      const name = endpoint.split('daymark_')[1]
+      if (!session || !Object.hasOwn(requests, name)) return route.fulfill({ status: 401, headers })
+      try {
+        const query = transaction.then(async () => {
+          await useAccount(session.user.id)
+          return rpc(name, ...requests[name](request.postDataJSON()))
+        })
+        transaction = query.then(() => {}, () => {})
+        await route.fulfill({ status: 200, headers, json: await query })
+      } catch (error) {
+        await route.fulfill({ status: 403, headers, json: { message: error.message } })
+      }
+    })
+    const page = await context.newPage()
+    page.setDefaultTimeout(6000)
+    await page.goto(base)
+    return { page, async setOffline(value) { disconnected = value; await context.setOffline(value) } }
+  }
+  const phone = await startProfile(375)
+  await phone.page.getByRole('button', { name: 'New habit', exact: true }).click()
+  await phone.page.getByLabel('Start from a template').selectOption('Read')
+  await phone.page.getByRole('button', { name: 'Save habit' }).click()
+  await phone.page.getByRole('button', { name: 'Log Read' }).waitFor()
+  await phone.page.waitForFunction(() => navigator.serviceWorker.controller !== null)
+  const desktop = await startProfile(1280)
+  await desktop.page.getByRole('button', { name: 'Log Read' }).waitFor()
+
+  async function record(page, amount) {
+    await page.getByRole('button', { name: 'Log Read' }).click()
+    await page.getByLabel('Recorded value').fill(String(amount))
+    await page.getByRole('button', { name: 'Save check-in' }).click()
+    await page.getByText(amount + ' / 20', { exact: true }).waitFor()
+  }
+  await phone.setOffline(true)
+  await record(phone.page, 15)
+  await phone.page.reload()
+  await phone.page.getByText('15 / 20', { exact: true }).waitFor()
+  await phone.page.getByText(/20 pages.*Pending sync/).waitFor()
+  await record(desktop.page, 21)
+  await phone.setOffline(false)
+  await phone.page.getByText(/Other device: 21. This edit: 15/).waitFor()
+  await phone.page.getByRole('button', { name: 'Keep this edit' }).click()
+  await phone.page.getByText('15 / 20', { exact: true }).waitFor()
+  await desktop.page.reload()
+  await desktop.page.getByText('15 / 20', { exact: true }).waitFor()
+  await desktop.page.getByRole('button', { name: 'Sign out' }).click()
+  await desktop.page.getByRole('button', { name: 'Continue with Google' }).waitFor()
+  await desktop.page.evaluate(({ key, session }) => localStorage.setItem(key, JSON.stringify(session)), {
+    key: storageKey, session: sessions.get('test-' + other),
+  })
+  await desktop.page.reload()
+  await desktop.page.getByRole('alert').getByText('This workspace is restricted to its owner.').waitFor()
+  assert.equal(await desktop.page.getByRole('heading', { name: 'Read', exact: true }).count(), 0)
+})
