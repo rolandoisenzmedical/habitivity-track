@@ -1,11 +1,20 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { accountToday, activitySummary, goalChangeDate, monday, scheduled, stats, weeklyQuest, type Goal, type Habit, type Log } from '../src/domain.ts'
+import { accountToday, activitySummary, goalChangeDate, monday, reviewRange, reviewSummary, scheduled, stats, weeklyQuest, type Goal, type Habit, type Log } from '../src/domain.ts'
 
 const date = '2026-12-08'
 const daily: Goal = { effective: '2026-12-01', mode: 'build', measure: 'check', target: 1, unit: 'times', cadence: 'daily', days: [] }
 const habit = (fields: Partial<Goal> = {}): Habit => ({ id: 'reading', name: 'Reading', color: 'sage', archived: null, goals: [{ ...daily, ...fields }] })
 const log = (day: string, value: number): Log => ({ habit: 'reading', day, value, revision: 1 })
+
+test('reviews respect calendar boundaries, scheduled days, and explicit zeroes', () => {
+  assert.deepEqual(reviewRange('2027-01-03', 'week', false), { start: '2026-12-28', end: '2027-01-03' })
+  assert.deepEqual(reviewRange('2027-01-03', 'month', true), { start: '2026-12-01', end: '2026-12-31' })
+  assert.deepEqual(reviewRange('2024-03-01', 'month', true), { start: '2024-02-01', end: '2024-02-29' })
+  const reading = habit({ cadence: 'days', days: [0, 1] })
+  const result = reviewSummary([reading], [log('2026-12-07', 0), { ...log(date, 1), value: null }, log('2026-12-09', 1), log('2026-12-14', 1)], '2026-12-07', '2026-12-13')
+  assert.deepEqual(result, { checkIns: 1, activeDays: 1, trackedHabits: 1, highlights: [{ habit: reading, count: 1 }] })
+})
 
 test('weekly quest counts reached goals once, waits for limits to close, and retains earned rewards', () => {
   const weekly = habit({ cadence: 'weekly', target: 2 })

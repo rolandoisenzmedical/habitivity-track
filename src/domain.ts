@@ -30,6 +30,32 @@ export function accountToday(zone: string, now = new Date()) {
 export function formatDay(day: string, options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat('en', { ...options, timeZone: 'UTC' }).format(calendarDate(day))
 }
+export type ReviewPeriod = 'week' | 'month'
+export function reviewRange(today: string, period: ReviewPeriod, previous: boolean) {
+  const week = monday(today)
+  const month = today.slice(0, 7) + '-01'
+  if (period === 'week') return previous ? { start: shift(week, -7), end: shift(week, -1) } : { start: week, end: today }
+  const lastMonth = shift(month, -1)
+  return previous ? { start: lastMonth.slice(0, 7) + '-01', end: lastMonth } : { start: month, end: today }
+}
+export function reviewSummary(habits: Habit[], logs: Log[], start: string, end: string) {
+  const known = new Map(habits.map(habit => [habit.id, habit]))
+  const counts = new Map<string, number>()
+  const activeDays = new Set<string>()
+  let checkIns = 0
+  for (const log of logs) {
+    const habit = known.get(log.habit)
+    if (!habit || log.value === null || log.day < start || log.day > end || !scheduled(habit, log.day)) continue
+    checkIns++
+    activeDays.add(log.day)
+    counts.set(log.habit, (counts.get(log.habit) ?? 0) + 1)
+  }
+  const highlights = habits.flatMap(habit => {
+    const count = counts.get(habit.id)
+    return count ? [{ habit, count }] : []
+  }).sort((a, b) => b.count - a.count || a.habit.name.localeCompare(b.habit.name)).slice(0, 3)
+  return { checkIns, activeDays: activeDays.size, trackedHabits: counts.size, highlights }
+}
 export function goalOn(habit: Habit, day: string) {
   return habit.goals.filter(goal => goal.effective <= day).sort((a, b) => b.effective.localeCompare(a.effective))[0]
 }

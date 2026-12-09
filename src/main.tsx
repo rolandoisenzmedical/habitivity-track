@@ -220,6 +220,9 @@ function App() {
   }
   const needsNetwork = Boolean(remote && !online)
   const listed = state.habits.filter(habit => scheduled(habit, day))
+  const loggedToday = page === 'Today' && day === today
+    ? listed.filter(habit => logs.some(log => log.habit === habit.id && log.day === today && log.value !== null)).length
+    : 0
   const challenge = dailyChallenge(state.habits, logs, today)
   const nextHabit = page === 'Arcade' && (challenge.remaining[0] ?? state.habits.find(habit => {
     const result = stats(habit, today, today, logs)
@@ -256,7 +259,7 @@ function App() {
       <div className="workspace">{online ? <Cloud size={18} aria-hidden="true"/> : <CloudOff size={18} aria-hidden="true"/>} {status}</div>
     </aside>
     <main className="content">
-      <header className="top"><div><p className="date">{formatDay(today, { weekday: 'long', month: 'long', day: 'numeric' })}</p><h1>{page}</h1></div>
+      <header className="top"><div>{page !== 'Settings' && <p className="date">{formatDay(today, { weekday: 'long', month: 'long', day: 'numeric' })}</p>}<h1>{page}</h1></div>
         {page !== 'Settings' && <button className="primary" disabled={needsNetwork || !ready} onClick={() => setEditing('new')}><Plus size={19}/> New habit</button>}
       </header>
       {message && <div className="notice" role="alert"><span>{message}</span><div className="actions">{remote && online && <button disabled={busy || !ready} onClick={() => run(() => refreshAccount(account))}>Retry sync</button>}<button className="icon" aria-label="Dismiss message" onClick={() => setMessage('')}><X size={18}/></button></div></div>}
@@ -272,7 +275,19 @@ function App() {
         </div>
       })}</section>}
       {ready && page === 'Today' && <>
-        {preferences.name && <p className="profile-greeting"><ProfileAvatar avatar={preferences.avatar}/> <span>Hi, {preferences.name}</span></p>}
+        <section className="today-overview" aria-label="Today's activity">
+          <div className="today-overview-copy">
+            {preferences.name && <ProfileAvatar avatar={preferences.avatar}/>}
+            <div><h2>{preferences.name ? 'Hi, ' + preferences.name : 'Your daily journal'}</h2>
+              <p>{day !== today ? 'You’re viewing another date.' : listed.length
+                ? loggedToday === listed.length ? 'You’ve logged every scheduled habit today.' : 'Log your habits as you go.'
+                : 'No habits scheduled for today.'}</p></div>
+          </div>
+          {day === today && listed.length > 0 && <div className="today-overview-progress">
+            <span><strong>{loggedToday} / {listed.length}</strong> logged</span>
+            <progress aria-label="Habits logged today" max={listed.length} value={loggedToday}/>
+          </div>}
+        </section>
         <section className="week-panel" aria-label="Choose a date">
           <div className="section-heading"><h2>{formatDay(day, { month: 'long', year: 'numeric' })}</h2><div className="actions"><button className="icon" aria-label="Previous week" onClick={() => selectDate(shift(day, -7))}><ArrowLeft size={18}/></button><button className="icon" aria-label="Next week" onClick={() => selectDate(shift(day, 7))}><ArrowRight size={18}/></button><button onClick={() => selectDate('')}>Today</button></div></div>
           <div className="week">{weekDays.map((label, index) => {

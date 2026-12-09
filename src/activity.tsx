@@ -1,6 +1,7 @@
 import { CalendarDays, Check, ListChecks, Target } from 'lucide-react'
 import { useState } from 'react'
 import { activitySummary, formatDay, type Habit, type Log } from './domain'
+import { HabitReview } from './review'
 
 export function ActivityOverview({ habits, logs, today }: { habits: Habit[]; logs: Log[]; today: string }) {
   const [range, setRange] = useState(7)
@@ -13,7 +14,8 @@ export function ActivityOverview({ habits, logs, today }: { habits: Habit[]; log
     { label: 'Habits logged', value: summary.trackedHabits, icon: ListChecks },
   ]
 
-  return <section className="activity-overview" aria-labelledby="activity-title">
+  return <><HabitReview habits={habits} logs={logs} today={today}/>
+  <section className="activity-overview" aria-labelledby="activity-title">
     <div className="section-heading activity-heading">
       <h2 id="activity-title">Overall activity</h2>
       <div className="activity-period" aria-label="Activity period">
@@ -38,5 +40,5 @@ export function ActivityOverview({ habits, logs, today }: { habits: Habit[]; log
         </ol>
       </>}
     </section>
-  </section>
+  </section></>
 }

@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
-import { Compass, Download, LogOut, Mountain, Sprout, Sun } from 'lucide-react'
+import { Cloud, Compass, Download, Gamepad2, Info, LogOut, Mountain, RefreshCw, Sprout, Sun, UserRound, type LucideIcon } from 'lucide-react'
 import { version } from '../package.json'
 import { exportActivity, type Store } from './data'
+import './settings.css'
 
 const avatars = { Sprout, Sun, Mountain, Compass }
 type Avatar = keyof typeof avatars
@@ -28,7 +29,14 @@ export function storePreferences(account: string, preferences: Preferences) {
 
 export function ProfileAvatar({ avatar }: { avatar: Avatar }) {
   const Icon = avatars[avatar]
-  return <span className="profile-avatar" aria-hidden="true"><Icon size={23}/></span>
+  return <span className="profile-avatar" data-avatar={avatar} aria-hidden="true"><Icon size={23}/></span>
+}
+
+function SettingsHeading({ id, icon: Icon, title }: { id?: string; icon: LucideIcon; title: string }) {
+  return <div className="settings-heading">
+    <span className="settings-icon"><Icon size={19} aria-hidden="true"/></span>
+    <h2 id={id}>{title}</h2>
+  </div>
 }
 
 type SettingsProps = {
@@ -69,38 +77,58 @@ export function Settings({ preferences, save, state, syncStatus, canSync, syncNo
   }
 
   return <div className="settings">
-    <form className="settings-card" aria-label="Personalization" onSubmit={submit}>
-      <div className="settings-profile"><ProfileAvatar avatar={draft.avatar}/><div><h2>Profile</h2><p>Personalize Habitivity in this browser.</p></div></div>
-      <label htmlFor="display-name">Display name</label>
-      <input id="display-name" value={draft.name} maxLength={40} placeholder="Optional" onChange={event => update({ ...draft, name: event.target.value })}/>
-      <label htmlFor="profile-avatar">Avatar</label>
-      <select id="profile-avatar" value={draft.avatar} onChange={event => update({ ...draft, avatar: event.target.value as Avatar })}>
-        {Object.keys(avatars).map(avatar => <option key={avatar}>{avatar}</option>)}
-      </select>
-      <label className="settings-toggle"><input type="checkbox" checked={draft.showChallenge} onChange={event => update({ ...draft, showChallenge: event.target.checked })}/> Show the daily challenge on Today</label>
-      <div className="actions"><button className="primary" disabled={!changed}>Save settings</button><span role={saveError ? 'alert' : 'status'}>{feedback}</span></div>
-    </form>
-    <section className="settings-card" aria-labelledby="workspace-settings">
-      <h2 id="workspace-settings">Workspace</h2>
-      <dl>
-        <div><dt>Sync status</dt><dd>{syncStatus}</dd></div>
-        <div><dt>Tracking time zone</dt><dd>{state.zone}</dd></div>
-      </dl>
-      {state.queue.length > 0 && <p>{state.queue.length} {state.queue.length === 1 ? 'check-in waiting' : 'check-ins waiting'} to sync.</p>}
-      <div className="actions">
-        {syncNow && <button disabled={!canSync} onClick={syncNow}>Sync now</button>}
-        <button disabled={!state.habits.length} onClick={() => exportActivity(state)}><Download size={17} aria-hidden="true"/> Export activity</button>
+    <form className="settings-card settings-personalization" aria-label="Personalization" onSubmit={submit}>
+      <SettingsHeading title="Profile" icon={UserRound}/>
+      <div className="settings-preview">
+        <ProfileAvatar avatar={draft.avatar}/>
+        <div><small>Today greeting preview</small><strong>Hi, {draft.name.trim() || 'your name'}</strong></div>
       </div>
-    </section>
-    <section className="settings-card" aria-labelledby="about-settings">
-      <h2 id="about-settings">About Habitivity</h2>
-      <p>App version {version}</p>
-    </section>
-    {signOut && <section className="settings-card" aria-labelledby="account-settings">
-      <h2 id="account-settings">Account</h2>
-      {!canSync && <p>Sign out is available when you’re online and the current sync has finished.</p>}
-      {state.queue.length > 0 && <p>Pending check-ins will sync the next time you sign in to this account and connect.</p>}
-      <div className="actions"><button disabled={!canSync} onClick={signOut}><LogOut size={17} aria-hidden="true"/> Sign out</button></div>
-    </section>}
+      <div className="settings-fields">
+        <div>
+          <label htmlFor="display-name">Display name</label>
+          <input id="display-name" value={draft.name} maxLength={40} placeholder="Optional" onChange={event => update({ ...draft, name: event.target.value })}/>
+        </div>
+        <div>
+          <label htmlFor="profile-avatar">Avatar</label>
+          <select id="profile-avatar" value={draft.avatar} onChange={event => update({ ...draft, avatar: event.target.value as Avatar })}>
+            {Object.keys(avatars).map(avatar => <option key={avatar}>{avatar}</option>)}
+          </select>
+        </div>
+      </div>
+      <p className="settings-hint">Your profile and preferences are saved in this browser.</p>
+      <label className="settings-toggle">
+        <Gamepad2 size={19} aria-hidden="true"/>
+        <span>Show the daily challenge on Today</span>
+        <input type="checkbox" checked={draft.showChallenge} onChange={event => update({ ...draft, showChallenge: event.target.checked })}/>
+      </label>
+      <div className="actions settings-save">
+        <button className="primary" disabled={!changed}>Save settings</button>
+        <span role={saveError ? 'alert' : 'status'}>{feedback}</span>
+      </div>
+    </form>
+    <div className="settings-details">
+      <section className="settings-card" aria-labelledby="workspace-settings">
+        <SettingsHeading id="workspace-settings" title="Workspace" icon={Cloud}/>
+        <dl>
+          <div><dt>Sync status</dt><dd><span className="settings-status">{syncStatus}</span></dd></div>
+          <div><dt>Tracking time zone</dt><dd>{state.zone}</dd></div>
+        </dl>
+        {state.queue.length > 0 && <p>{state.queue.length} {state.queue.length === 1 ? 'check-in waiting' : 'check-ins waiting'} to sync.</p>}
+        <div className="actions">
+          {syncNow && <button disabled={!canSync} onClick={syncNow}><RefreshCw size={16} aria-hidden="true"/> Sync now</button>}
+          <button disabled={!state.habits.length} onClick={() => exportActivity(state)}><Download size={17} aria-hidden="true"/> Export activity</button>
+        </div>
+      </section>
+      {signOut && <section className="settings-card" aria-labelledby="account-settings">
+        <SettingsHeading id="account-settings" title="Account" icon={UserRound}/>
+        {!canSync && <p>Sign out is available when you’re online and the current sync has finished.</p>}
+        {state.queue.length > 0 && <p>Pending check-ins will sync the next time you sign in to this account and connect.</p>}
+        <div className="actions"><button disabled={!canSync} onClick={signOut}><LogOut size={17} aria-hidden="true"/> Sign out</button></div>
+      </section>}
+      <section className="settings-card settings-about" aria-labelledby="about-settings">
+        <SettingsHeading id="about-settings" title="About Habitivity" icon={Info}/>
+        <p>App version {version}</p>
+      </section>
+    </div>
   </div>
 }
