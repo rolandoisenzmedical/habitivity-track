@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Activity, ArrowLeft, ArrowRight, CalendarDays, Check, Circle, Cloud, CloudOff, Download, Gamepad2, LayoutGrid, ListChecks, LogOut, Pencil, Plus, Sparkles, Sprout, Undo2, X } from 'lucide-react'
+import { Activity, ArrowLeft, ArrowRight, CalendarDays, Check, Circle, Cloud, CloudOff, Download, Gamepad2, LayoutGrid, ListChecks, Pencil, Plus, Settings as SettingsIcon, Sparkles, Sprout, Undo2, X } from 'lucide-react'
 import { accountToday, colors, formatDay, goalChangeDate, goalOn, monday, scheduled, shift, stats, weekDays, weeklyQuest, type Goal, type Habit } from './domain'
 import { displayedLogs, emptyStore, exportActivity, load, offlineOwner, persist, queueChange, rememberOwner, remote, rpc, sync, withLog, type Store } from './data'
 import { Arcade, challengeStreak, dailyChallenge } from './arcade'
 import { ActivityOverview } from './activity'
 import { HabitIcon } from './habit-icon'
+import { loadPreferences, ProfileAvatar, Settings, storePreferences, type Preferences } from './settings'
 import './style.css'
 
 const appBase = import.meta.env.BASE_URL
 const appRoot = new URL(appBase, location.origin).href
 const appMark = appBase + 'mark.svg'
-const pages = [{ label: 'Today', icon: CalendarDays }, { label: 'Habits', icon: LayoutGrid }, { label: 'Progress', icon: Activity }, { label: 'Arcade', icon: Gamepad2 }] as const
+const pages = [{ label: 'Today', icon: CalendarDays }, { label: 'Habits', icon: LayoutGrid }, { label: 'Progress', icon: Activity }, { label: 'Arcade', icon: Gamepad2 }, { label: 'Settings', icon: SettingsIcon }] as const
 function route() { return pages.find(page => page.label.toLowerCase() === location.hash.slice(1))?.label ?? 'Today' }
 type Measurement = Pick<Goal, 'measure' | 'target' | 'unit'>
 const templates: (Measurement & { name: string; mode: Goal['mode']; cadence?: Goal['cadence'] })[] = [
@@ -63,6 +64,7 @@ function App() {
   const [online, setOnline] = useState(navigator.onLine)
   const [message, setMessage] = useState(() => new URLSearchParams(location.search).get('error_description') ?? new URLSearchParams(location.hash.slice(1)).get('error_description') ?? '')
   const [page, setPage] = useState(route)
+  const [savedPreferences, setSavedPreferences] = useState<{ account: string; value: Preferences }>()
   const [now, setNow] = useState(() => new Date())
   const today = accountToday(state.zone, now)
   const [selectedDate, selectDate] = useState('')
@@ -245,15 +247,17 @@ function App() {
     <button className="primary" onClick={() => { void remote?.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: appRoot } }).then(({ error }) => { if (error) setMessage(error.message) }) }}>Continue with Google</button>
     {message && <p role="alert">{message}</p>}</main>
 
+  const preferences = savedPreferences?.account === account ? savedPreferences.value : loadPreferences(account)
+  const cloud = remote
   return <div className="shell">
     <aside className="sidebar">
       <a className="brand" href="#today"><img src={appMark} alt="" /> Habitivity</a>
       <nav aria-label="Main navigation">{pages.map(({ label, icon: Icon }) => <a key={label} href={'#' + label.toLowerCase()} onClick={label === 'Today' ? () => selectDate('') : undefined} aria-current={page === label ? 'page' : undefined}><Icon size={19} aria-hidden="true"/>{label}</a>)}</nav>
-      <div className="workspace">{online ? <Cloud size={18}/> : <CloudOff size={18}/>} {status}{remote && <button className="icon" disabled={busy || !online} aria-label="Sign out" onClick={() => { void remote?.auth.signOut({ scope: 'local' }).then(({ error }) => { if (error) setMessage(error.message) }) }}><LogOut size={17}/></button>}</div>
+      <div className="workspace">{online ? <Cloud size={18} aria-hidden="true"/> : <CloudOff size={18} aria-hidden="true"/>} {status}</div>
     </aside>
     <main className="content">
       <header className="top"><div><p className="date">{formatDay(today, { weekday: 'long', month: 'long', day: 'numeric' })}</p><h1>{page}</h1></div>
-        <button className="primary" disabled={needsNetwork || !ready} onClick={() => setEditing('new')}><Plus size={19}/> New habit</button>
+        {page !== 'Settings' && <button className="primary" disabled={needsNetwork || !ready} onClick={() => setEditing('new')}><Plus size={19}/> New habit</button>}
       </header>
       {message && <div className="notice" role="alert"><span>{message}</span><div className="actions">{remote && online && <button disabled={busy || !ready} onClick={() => run(() => refreshAccount(account))}>Retry sync</button>}<button className="icon" aria-label="Dismiss message" onClick={() => setMessage('')}><X size={18}/></button></div></div>}
       {!ready && <p role="status">Loading your habits…</p>}
@@ -268,6 +272,7 @@ function App() {
         </div>
       })}</section>}
       {ready && page === 'Today' && <>
+        {preferences.name && <p className="profile-greeting"><ProfileAvatar avatar={preferences.avatar}/> <span>Hi, {preferences.name}</span></p>}
         <section className="week-panel" aria-label="Choose a date">
           <div className="section-heading"><h2>{formatDay(day, { month: 'long', year: 'numeric' })}</h2><div className="actions"><button className="icon" aria-label="Previous week" onClick={() => selectDate(shift(day, -7))}><ArrowLeft size={18}/></button><button className="icon" aria-label="Next week" onClick={() => selectDate(shift(day, 7))}><ArrowRight size={18}/></button><button onClick={() => selectDate('')}>Today</button></div></div>
           <div className="week">{weekDays.map((label, index) => {
@@ -295,12 +300,22 @@ function App() {
             <button className={'icon log' + (complete ? ' complete' : '')} disabled={day > today || busy} aria-label={result.goal.measure === 'check' ? (checkedOff ? 'Undo ' : 'Check off ') + habit.name : 'Log ' + habit.name} onClick={() => result.goal.measure === 'check' ? saveEntry(habit, day, checkedOff ? null : 1) : openEntry(habit, day)}><LogIcon size={21} aria-hidden="true"/></button>
           </article>
         })}</div>
-        {day === today && challenge.target > 0 && <a className="today-challenge-link" href="#arcade">
+        {preferences.showChallenge && day === today && challenge.target > 0 && <a className="today-challenge-link" href="#arcade">
           <Gamepad2 size={20} aria-hidden="true"/>
           <span><strong>Daily check-in challenge</strong><small>{challenge.complete ? 'Cleared' : `${challenge.count} of ${challenge.target} check-ins`}</small></span>
           <ArrowRight size={18} aria-hidden="true"/>
         </a>}
       </>}
+      {ready && page === 'Settings' && <Settings key={account} preferences={preferences} save={value => {
+        storePreferences(account, value)
+        setSavedPreferences({ account, value })
+      }} state={state} syncStatus={status} canSync={online && !busy}
+        syncNow={cloud ? () => run(() => refreshAccount(account)) : undefined}
+        signOut={cloud ? () => run(async () => {
+          const { error } = await cloud.auth.signOut({ scope: 'local' })
+          if (error) throw error
+          setMessage('')
+        }) : undefined}/>}
       {ready && page === 'Habits' && <><div className="section-heading list-title"><h2>Your habits</h2>{state.habits.length > 0 &&
         <button onClick={() => exportActivity(state)}><Download size={17} aria-hidden="true"/> Export activity</button>}</div>
         {!state.habits.length && <div className="empty"><ListChecks size={28}/><h3>No habits yet</h3><p>Add a habit to set your first goal.</p></div>}

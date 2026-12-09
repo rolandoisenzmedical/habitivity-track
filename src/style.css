@@ -33,7 +33,6 @@ nav a { display: flex; min-height: 48px; align-items: center; gap: 12px; padding
 nav a[aria-current] { color: #3e227f; background: #dfd4fb; }
 nav a:hover { background: #e6dff4; }
 .workspace { margin-top: auto; display: flex; align-items: center; gap: 7px; font-size: .78rem; color: var(--muted); }
-.workspace button { margin-left: auto; }
 .content { width: min(100%, 1090px); margin: 0 auto; padding: 46px clamp(22px, 6vw, 88px) 72px; }
 .top { display: flex; justify-content: space-between; align-items: end; gap: 12px; margin-bottom: 24px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .date { font-size: .8rem; margin-bottom: 11px; font-weight: 650; color: var(--muted); }
@@ -54,6 +53,18 @@ nav a:hover { background: #e6dff4; }
 .today-challenge-link { display: flex; align-items: center; gap: 10px; min-height: 52px; margin-top: 14px; padding: 9px 13px; background: #eee6fa; color: #3e227f; border: 1px solid #d9c9ed; border-radius: 12px; }
 .today-challenge-link span { flex: 1; display: grid; gap: 2px; min-width: 0; }
 .today-challenge-link:hover { border-color: var(--violet); }
+.settings { display: grid; gap: 12px; max-width: 640px; }
+.settings-card { display: grid; gap: 10px; min-width: 0; padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--paper); }
+.settings-card > label { font-weight: 650; }
+.settings-card > input, .settings-card > select { width: 100%; min-width: 0; }
+.settings-card dl { display: grid; gap: 9px; margin: 0; }
+.settings-card dl div { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; }
+.settings-card dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.settings-profile, .profile-greeting { display: flex; align-items: center; gap: 10px; }
+.profile-avatar { display: grid; place-items: center; flex: 0 0 42px; height: 42px; border-radius: 12px; color: #2e5744; background: #e2ebdc; }
+.profile-greeting { margin-bottom: 14px; font-weight: 650; overflow-wrap: anywhere; }
+.settings-toggle { display: flex; align-items: center; gap: 9px; min-height: 44px; cursor: pointer; }
+.settings-toggle input { width: 18px; min-height: 0; height: 18px; margin: 0; flex: 0 0 18px; accent-color: var(--violet); }
 .habit-row { display: flex; align-items: center; gap: 12px; padding: 11px 14px; min-height: 72px; border-radius: 13px; border: 1px solid var(--line); background: var(--paper); }
 .habit-icon { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border-radius: 11px; background: #e2ebdc; color: #2e5744; }
 .habit-icon.blue { background: #daeaf5; color: #284f66; }
@@ -235,7 +246,7 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; }
   .brand { padding: 0; }
   .workspace { margin: 0; }
   .sidebar { gap: 8px; }
-  nav { position: fixed; z-index: 2; inset: auto 0 0; margin: 0; background: #f0ece2; border-top: 1px solid var(--line); padding: 5px 8px calc(5px + env(safe-area-inset-bottom)); grid-template-columns: repeat(4, 1fr); }
+  nav { position: fixed; z-index: 2; inset: auto 0 0; margin: 0; background: #f0ece2; border-top: 1px solid var(--line); padding: 5px 8px calc(5px + env(safe-area-inset-bottom)); grid-template-columns: repeat(5, minmax(0, 1fr)); }
   nav a { flex-direction: column; justify-content: center; gap: 2px; font-size: .74rem; padding: 0 4px; }
   .content { padding: 25px 13px calc(90px + env(safe-area-inset-bottom)); }
   .top { margin-bottom: 14px; padding-bottom: 10px; }

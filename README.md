@@ -24,7 +24,9 @@ Start with the [device setup instructions](SETUP.md) or the [project handoff](HA
 5. When offline, look for **Pending sync** beside saved entries. Reopen the app online to sync. If both devices edit the same date, compare the two saved values and choose which to keep.
 6. In **Habits**, choose **Export activity** to download a JSON copy of your habits, goals, and check-ins, including local changes still waiting to sync. The export works offline.
 
-On phones, use bottom navigation. On wider screens, use the sidebar. The main views are **Today**, **Habits**, **Progress**, and **Arcade**. Calendar cells use a label or symbol alongside color. Forms use visible labels, keyboard-accessible controls, and clear focus indicators.
+On phones, use bottom navigation. On wider screens, use the sidebar. The main views are **Today**, **Habits**, **Progress**, **Arcade**, and **Settings**. Calendar cells use a label or symbol alongside color. Forms use visible labels, keyboard-accessible controls, and clear focus indicators.
+
+In **Settings**, choose a display name and avatar for your Today greeting, and control whether Today shows a shortcut to your daily challenge. These preferences are saved per account in the current browser. Settings also shows the app version, tracking time zone, and sync status. Export your activity there or from Habits. In a Supabase workspace, use **Sync now** to retry syncing and **Sign out** to end the session on that device.
 
 ## Goal and history rules
 
