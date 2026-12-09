@@ -7,6 +7,7 @@ import { Arcade, challengeStreak, dailyChallenge } from './arcade'
 import { ActivityOverview } from './activity'
 import { HabitIcon } from './habit-icon'
 import { loadPreferences, ProfileAvatar, Settings, storePreferences, type Preferences } from './settings'
+import { HabitTimer } from './habit-timer'
 import './style.css'
 
 const appBase = import.meta.env.BASE_URL
@@ -71,7 +72,7 @@ function App() {
   const day = selectedDate || today
   const [selectedHabit, setSelectedHabit] = useState('')
   const [editing, setEditing] = useState<Habit | 'new' | null>(null)
-  const [entry, setEntry] = useState<{ habit: Habit; day: string } | null>(null)
+  const [entry, setEntry] = useState<{ habit: Habit; day: string; allowTimer: boolean } | null>(null)
   const [value, setValue] = useState('')
   const [entryMode, setEntryMode] = useState<'add' | 'set'>('set')
   const [busy, setBusy] = useState(false)
@@ -216,7 +217,7 @@ function App() {
     setEntryMode(add ? 'add' : 'set')
     setValue(add || previous == null ? '' : String(previous))
     setMessage('')
-    setEntry({ habit, day: date })
+    setEntry({ habit, day: date, allowTimer: date === today && !editHistory })
   }
   const needsNetwork = Boolean(remote && !online)
   const listed = state.habits.filter(habit => scheduled(habit, day))
@@ -354,7 +355,8 @@ function App() {
           ? <Progress key={progressHabit.id} habit={progressHabit} today={today} logs={logs} openEntry={(habit, date) => openEntry(habit, date, true)}/>
           : <ActivityOverview habits={state.habits} logs={logs} today={today}/>}
       </>}
-      {ready && page === 'Arcade' && <Arcade challenge={challenge} quest={weeklyQuest(state.habits, logs, today)} streak={challengeStreak(state.habits, logs, today)}
+      {ready && page === 'Arcade' && <Arcade key={account} account={account} habits={state.habits} logs={logs} today={today}
+        challenge={challenge} quest={weeklyQuest(state.habits, logs, today)} streak={challengeStreak(state.habits, logs, today)}
         next={nextHabit && nextGoal ? {
           name: nextHabit.name,
           goal: nextProgress && nextProgress.total > 0 && nextGoal.mode === 'build'
@@ -392,13 +394,19 @@ function App() {
           <progress className="habit-progress" aria-label={draftTotal === null ? 'Current goal progress' : 'Progress after saving'} value={Math.min(draftTotal ?? entryStats.total, entryGoal.target)} max={entryGoal.target}/>
           {draftTotal !== null && draftTotal !== entryStats.total && <p className="entry-estimate">After saving: {draftTotal} / {entryGoal.target} {entryGoal.unit}</p>}
         </div>}
-        {recordedEntry != null && entryGoal.mode === 'build' && entryGoal.measure !== 'check' && <div className="actions" role="group" aria-label="Check-in mode">
+        {recordedEntry != null && (entryGoal.mode === 'build' && entryGoal.measure !== 'check'
+          || entryGoal.mode === 'limit' && entryGoal.measure === 'duration') && <div className="actions" role="group" aria-label="Check-in mode">
           {(['add', 'set'] as const).map(mode => <button key={mode} type="button" aria-pressed={entryMode === mode} onClick={() => {
             if (entryMode === mode) return
             setEntryMode(mode)
             setValue(mode === 'set' ? String(recordedEntry) : '')
           }}>{mode === 'add' ? 'Add progress' : 'Set total'}</button>)}
         </div>}
+        {entry.allowTimer && entryGoal.measure === 'duration' && entryGoal.unit === 'min' && entryGoal.mode !== 'quit' &&
+          <HabitTimer key={entry.habit.id + ':' + entry.day} target={entryGoal.target} onUse={minutes => {
+            setEntryMode(recordedEntry == null ? 'set' : 'add')
+            setValue(String(minutes))
+          }}/>}
         {entryGoal.measure !== 'check' && <label>{entryMode === 'add' ? 'Amount to add' : 'Recorded value'} {entryGoal.unit}
           <input required type="number" min={entryMode === 'add' ? '0.01' : '0'} max={1_000_000_000} step="0.01" value={value} onChange={event => setValue(event.target.value)}/>
         </label>}

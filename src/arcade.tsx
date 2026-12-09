@@ -1,5 +1,6 @@
 import { ArrowUpRight, Award, Check, CircleArrowRight, Flag, Flame, Lock, Sparkles, Sunrise, Trophy, Zap } from 'lucide-react'
 import { formatDay, scheduled, shift, type Habit, type Log, type weeklyQuest } from './domain'
+import { PersonalQuest } from './personal-quest'
 
 export function dailyChallenge(habits: Habit[], logs: Log[], day: string) {
   const available = habits.filter(habit => scheduled(habit, day))
@@ -71,7 +72,8 @@ function QuestCard({ quest }: { quest: ReturnType<typeof weeklyQuest> }) {
   </section>
 }
 
-export function Arcade({ challenge, quest, streak, next, tomorrow, add, canAdd }: {
+export function Arcade({ account, habits, logs, today, challenge, quest, streak, next, tomorrow, add, canAdd }: {
+  account: string; habits: Habit[]; logs: Log[]; today: string
   challenge: Challenge; streak: number
   quest: ReturnType<typeof weeklyQuest>
   next?: { name: string; goal: string; isFollowUp: boolean; open: () => void }
@@ -79,6 +81,7 @@ export function Arcade({ challenge, quest, streak, next, tomorrow, add, canAdd }
   add: () => void; canAdd: boolean
 }) {
   return <>
+    <PersonalQuest account={account} habits={habits} logs={logs} today={today}/>
     <QuestCard quest={quest}/>
     <section className="tomorrow-card" aria-labelledby="tomorrow-title">
       <div className="tomorrow-copy">

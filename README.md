@@ -10,6 +10,8 @@ Start with the [device setup instructions](SETUP.md) or the [project handoff](HA
 - Set a **Build**, **Limit**, or **Quit** goal. Choose every day, weekdays, weekends, your own combination of days, a weekly total, or a specific calendar date.
 - Check in from a daily list, correct past entries, review a progress calendar, and archive habits while keeping their history.
 - Play a daily check-in challenge, build a challenge streak, and open your next check-in directly from Arcade. The challenge counts up to three distinct scheduled check-ins per day, including explicit zeroes.
+- Pick one habit and a target number of logging days for a personal weekly quest. Earn a Trail Stamp when you reach the target. Quest choices are saved per account in the current browser, and stamps reflect eligible check-ins.
+- Use a stopwatch or countdown in today's check-in for a Build or Limit habit measured in minutes. Review the elapsed value before saving. Closing the check-in discards the timer.
 - Sign in with your Google account. After an initial online sign-in and data load, log offline and sync when the app reconnects.
 - Install the web app from a supported browser. Closed-app notifications, health integrations, sharing, and native app-store releases are deferred.
 
