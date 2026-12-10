@@ -2,12 +2,12 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Activity, ArrowLeft, ArrowRight, CalendarDays, Check, Circle, Cloud, CloudOff, Download, Gamepad2, LayoutGrid, ListChecks, Pencil, Plus, Settings as SettingsIcon, Sparkles, Sprout, Undo2, X } from 'lucide-react'
 import { accountToday, colors, formatDay, goalChangeDate, goalOn, monday, scheduled, shift, stats, weekDays, weeklyQuest, type Goal, type Habit } from './domain'
-import { displayedLogs, emptyStore, exportActivity, load, offlineOwner, persist, queueChange, rememberOwner, remote, rpc, sync, withLog, type Store } from './data'
+import { displayedLogs, emptyStore, exportActivity, load, offlineOwner, persist, queueChange, rememberOwner, remote, removeAccountCache, rpc, sync, withLog, type Store } from './data'
 import { Arcade, challengeStreak, dailyChallenge } from './arcade'
 import { ActivityOverview } from './activity'
 import { HabitIcon } from './habit-icon'
 import { loadPreferences, ProfileAvatar, Settings, storePreferences, type Preferences } from './settings'
-import { HabitTimer } from './habit-timer'
+import { HabitTimer, hasSavedTimer, timerKey, timerPrefix } from './habit-timer'
 import './style.css'
 
 const appBase = import.meta.env.BASE_URL
@@ -56,6 +56,25 @@ function goalText(goal: Goal) {
   return (goal.mode === 'limit' ? 'Up to ' : '') + goal.target + ' ' + goal.unit
 }
 function errorMessage(error: unknown) { return error instanceof Error ? error.message : String(error) }
+
+function newRecordId() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  // The local preview can run over plain HTTP on a phone on the same network.
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 15) | 64
+  bytes[8] = (bytes[8] & 63) | 128
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
+}
+
+function limitDetail(result: ReturnType<typeof stats>) {
+  if (!result || result.closed || result.state === 'Scheduled' || result.goal.mode === 'build') return ''
+  const end = result.goal.cadence === 'weekly' ? 'week ends Sunday' : 'day ends at midnight'
+  if (result.goal.mode === 'quit') return result.state === 'Done' ? 'Zero logged · ' + end : ''
+  if (result.state === 'Over limit') return ''
+  const remaining = Math.round((result.goal.target - result.total) * 100) / 100
+  return remaining > 0 ? remaining + ' ' + result.goal.unit + ' remaining · ' + end : 'Limit reached · ' + end
+}
 
 function App() {
   const [account, setAccount] = useState<string | null>(() => remote ? (navigator.onLine ? null : offlineOwner()) : 'local-preview')
@@ -173,11 +192,13 @@ function App() {
       if (nextValue !== null && (!Number.isFinite(nextValue) || nextValue < 0 || nextValue > 1_000_000_000)) {
         throw new Error('Enter a value that keeps the recorded total between 0 and 1,000,000,000.')
       }
-      const change = { id: crypto.randomUUID(), habit: habit.id, day: date, value: nextValue, base }
+      const change = { id: newRecordId(), habit: habit.id, day: date, value: nextValue, base }
       const next = remote
-        ? { ...current, queue: queueChange(current.queue, change) }
+        ? { ...current, queue: queueChange(current.queue, change),
+          rejected: current.rejected?.filter(item => item.habit !== habit.id || item.day !== date) }
         : { ...current, logs: withLog(current.logs, { ...change, revision: base + 1 }) }
       await persist(owner, next)
+      try { localStorage.removeItem(timerKey(owner, habit.id, date)) } catch { /* The check-in is already saved. */ }
       show(owner, next)
       setEntry(null)
       const celebrationKey = owner + ':' + date
@@ -245,7 +266,8 @@ function App() {
     : null
   const progressHabit = state.habits.find(habit => habit.id === selectedHabit)
   const currentWeek = monday(day)
-  const status = remote ? (!online ? 'Offline' : ready && state.queue.length ? 'Pending sync' : 'Private workspace') : 'Local preview'
+  const rejected = ready ? state.rejected ?? [] : []
+  const status = remote ? (!online ? 'Offline' : rejected.length ? 'Sync needs attention' : ready && state.queue.length ? 'Pending sync' : 'Private workspace') : 'Local preview'
 
   if (!account) return <main className="signin"><img src={appMark} alt="" /><h1>Habitivity</h1><p>Your private habit tracker.</p>
     <button className="primary" onClick={() => { void remote?.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: appRoot } }).then(({ error }) => { if (error) setMessage(error.message) }) }}>Continue with Google</button>
@@ -265,6 +287,28 @@ function App() {
       </header>
       {message && <div className="notice" role="alert"><span>{message}</span><div className="actions">{remote && online && <button disabled={busy || !ready} onClick={() => run(() => refreshAccount(account))}>Retry sync</button>}<button className="icon" aria-label="Dismiss message" onClick={() => setMessage('')}><X size={18}/></button></div></div>}
       {!ready && <p role="status">Loading your habits…</p>}
+      {rejected.length > 0 && <section className="notice conflict" aria-label="Check-ins that could not sync">
+        {rejected.map(change => {
+          const habit = state.habits.find(item => item.id === change.habit)
+          return <div key={change.id}>
+            <strong>{habit?.name ?? 'Unavailable habit'} · {formatDay(change.day, { dateStyle: 'medium' })}</strong>
+            <p>Could not sync {change.value === null ? 'clearing this entry' : 'the value ' + change.value}. {change.reason}</p>
+            <div className="actions">
+              {habit && scheduled(habit, change.day) && change.day <= today && change.reason !== 'Habit is unavailable.' &&
+                <button disabled={busy} onClick={() => {
+                  openEntry(habit, change.day, true)
+                  setValue(change.value === null ? '' : String(change.value))
+                }}>Edit check-in</button>}
+              <button disabled={busy} onClick={() => run(async () => {
+                const current = await load(account)
+                const next = { ...current, rejected: current.rejected?.filter(item => item.id !== change.id) }
+                await persist(account, next)
+                show(account, next)
+              })}>Dismiss unsynced change</button>
+            </div>
+          </div>
+        })}
+      </section>}
       {ready && state.conflicts.length > 0 && <section className="notice conflict" aria-label="Sync conflicts">{state.conflicts.map(conflict => {
         const current = state.logs.find(log => log.habit === conflict.habit && log.day === conflict.day) ?? conflict.previous
         return <div key={conflict.id}><strong>{state.habits.find(h => h.id === conflict.habit)?.name ?? 'Habit'} · {conflict.day}</strong>
@@ -308,8 +352,10 @@ function App() {
             ? checkedOff ? Undo2 : Circle
             : hasEntry ? Pencil : Plus
           const pending = state.queue.some(change => change.habit === habit.id && change.day === day)
+          const detail = limitDetail(result)
           return <article className="habit-row" key={habit.id}><HabitIcon habit={habit} mode={result.goal.mode}/>
             <div className="habit-name"><h3>{habit.name}</h3><p>{goalText(result.goal)} {result.goal.cadence === 'weekly' ? '· weekly' : ''}{pending ? ' · Pending sync' : ''}</p>
+              {detail && <p>{detail}</p>}
               {result.goal.mode === 'build' && result.goal.measure !== 'check' && result.state === 'In progress' && result.total > 0 && <progress className="habit-progress" aria-label={habit.name + ' goal progress'} max={result.goal.target} value={result.total}/>}
             </div>
             <div className="row-result"><strong>{result.total} / {result.goal.target}</strong><small>{result.state}</small></div>
@@ -327,10 +373,21 @@ function App() {
         setSavedPreferences({ account, value })
       }} state={state} syncStatus={status} canSync={online && !busy}
         syncNow={cloud ? () => run(() => refreshAccount(account)) : undefined}
-        signOut={cloud ? () => run(async () => {
+        signOut={cloud ? (removeLocal = false) => run(async () => {
           const { error } = await cloud.auth.signOut({ scope: 'local' })
           if (error) throw error
           setMessage('')
+          if (removeLocal) {
+            try {
+              await removeAccountCache(account)
+              localStorage.removeItem('habitivity.settings:' + account)
+              localStorage.removeItem('habitivity.personal-quests:' + account)
+              for (const key of Object.keys(localStorage)) {
+                if (key.startsWith(timerPrefix(account))) localStorage.removeItem(key)
+              }
+              setSavedPreferences(undefined)
+            } catch { setMessage('Signed out. This browser could not remove all local data.') }
+          }
         }) : undefined}/>}
       {ready && page === 'Habits' && <><div className="section-heading list-title"><h2>Your habits</h2>{state.habits.length > 0 &&
         <button onClick={() => exportActivity(state)}><Download size={17} aria-hidden="true"/> Export activity</button>}</div>
@@ -389,6 +446,7 @@ function App() {
         else if (value !== '') saveEntry(entry.habit, entry.day, Number(value), entryMode === 'add')
       }}>
         <p>{formatDay(entry.day, { dateStyle: 'full' })}</p>
+        {limitDetail(entryStats) && <p>{limitDetail(entryStats)}</p>}
         {entryStats && entryGoal.mode === 'build' && entryGoal.measure !== 'check' && <div className="entry-progress">
           <p>{entryStats.total} / {entryGoal.target} {entryGoal.unit} {entryGoal.cadence === 'weekly' ? 'this week' : 'logged'}</p>
           <progress className="habit-progress" aria-label={draftTotal === null ? 'Current goal progress' : 'Progress after saving'} value={Math.min(draftTotal ?? entryStats.total, entryGoal.target)} max={entryGoal.target}/>
@@ -402,8 +460,9 @@ function App() {
             setValue(mode === 'set' ? String(recordedEntry) : '')
           }}>{mode === 'add' ? 'Add progress' : 'Set total'}</button>)}
         </div>}
-        {entry.allowTimer && entryGoal.measure === 'duration' && entryGoal.unit === 'min' && entryGoal.mode !== 'quit' &&
-          <HabitTimer key={entry.habit.id + ':' + entry.day} target={entryGoal.target} onUse={minutes => {
+        {entryGoal.measure === 'duration' && entryGoal.unit === 'min' && entryGoal.mode !== 'quit' &&
+          (entry.allowTimer || hasSavedTimer(timerKey(account, entry.habit.id, entry.day))) &&
+          <HabitTimer key={entry.habit.id + ':' + entry.day} storageKey={timerKey(account, entry.habit.id, entry.day)} target={entryGoal.target} onUse={minutes => {
             setEntryMode(recordedEntry == null ? 'set' : 'add')
             setValue(String(minutes))
           }}/>}
@@ -428,7 +487,7 @@ function Modal({ title, close, children }: { title: string; close: () => void; c
 }
 
 function HabitForm({ habit, today, busy, save }: { habit?: Habit; today: string; busy: boolean; save: (habit: Habit) => void }) {
-  const [habitId] = useState(() => habit?.id ?? crypto.randomUUID())
+  const [habitId] = useState(() => habit?.id ?? newRecordId())
   const active = habit && (goalOn(habit, today) ?? habit.goals[0])
   const recent = habit?.goals.at(-1)
   const [name, setName] = useState(habit?.name ?? '')
@@ -531,9 +590,11 @@ function Progress({ habit, today, logs, openEntry }: { habit: Habit; today: stri
     <div className="calendar">{weekDays.map(day => <small key={day}>{day}</small>)}{days.map(day => {
       const result = stats(habit, day, today, logs)
       const log = logs.find(item => item.habit === habit.id && item.day === day)
-      const done = result?.state === 'Done'
+      const provisional = result?.state === 'Done' && !result.closed && result.goal.mode !== 'build'
+      const done = result?.state === 'Done' && !provisional
       const symbol = done ? '✓' : result?.state === 'Missed' || result?.state === 'Over limit' ? '×' : result?.state === 'Unlogged' ? '·' : '–'
-      return <button key={day} disabled={!result || day > today} className={done ? 'met' : ''} aria-label={formatDay(day, { dateStyle: 'full' }) + ', ' + (result?.state ?? 'Rest day') + (log?.value != null ? ', recorded ' + log.value : '')} onClick={() => openEntry(habit, day)}><strong>{Number(day.slice(-2))}</strong><span>{symbol} {log?.value ?? ''}</span></button>
+      const label = provisional ? 'Period open' : result?.state ?? 'Rest day'
+      return <button key={day} disabled={!result || day > today} className={done ? 'met' : ''} aria-label={formatDay(day, { dateStyle: 'full' }) + ', ' + label + (log?.value != null ? ', recorded ' + log.value : '')} onClick={() => openEntry(habit, day)}><strong>{Number(day.slice(-2))}</strong><span>{symbol} {log?.value ?? ''}</span></button>
     })}</div><p className="legend">✓ Done &nbsp; × Missed or over limit &nbsp; · Unlogged &nbsp; – Rest, scheduled, or in progress</p></section></>
 }
 

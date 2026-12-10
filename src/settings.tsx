@@ -46,13 +46,14 @@ type SettingsProps = {
   syncStatus: string
   canSync: boolean
   syncNow?: () => void
-  signOut?: () => void
+  signOut?: (removeLocal?: boolean) => void
 }
 
 export function Settings({ preferences, save, state, syncStatus, canSync, syncNow, signOut }: SettingsProps) {
   const [draft, setDraft] = useState(preferences)
   const [feedback, setFeedback] = useState('')
   const [saveError, setSaveError] = useState(false)
+  const [confirmRemoval, setConfirmRemoval] = useState(false)
   const changed = draft.name !== preferences.name || draft.avatar !== preferences.avatar
     || draft.showChallenge !== preferences.showChallenge
 
@@ -123,11 +124,22 @@ export function Settings({ preferences, save, state, syncStatus, canSync, syncNo
         <SettingsHeading id="account-settings" title="Account" icon={UserRound}/>
         {!canSync && <p>Sign out is available when you’re online and the current sync has finished.</p>}
         {state.queue.length > 0 && <p>Pending check-ins will sync the next time you sign in to this account and connect.</p>}
-        <div className="actions"><button disabled={!canSync} onClick={signOut}><LogOut size={17} aria-hidden="true"/> Sign out</button></div>
+        <div className="actions">
+          <button disabled={!canSync} onClick={() => signOut()}><LogOut size={17} aria-hidden="true"/> Sign out</button>
+          <button disabled={!canSync} aria-expanded={confirmRemoval} onClick={() => setConfirmRemoval(!confirmRemoval)}>Remove data from this device</button>
+        </div>
+        {confirmRemoval && <div role="group" aria-label="Confirm removal of local data">
+          <p>This signs you out and removes cached habits, profile settings, timers, and quests from this browser. Synced check-ins stay in your account. Unsynced changes will be lost.</p>
+          <div className="actions">
+            <button disabled={!canSync} onClick={() => signOut(true)}>Remove data and sign out</button>
+            <button onClick={() => setConfirmRemoval(false)}>Cancel</button>
+          </div>
+        </div>}
       </section>}
       <section className="settings-card settings-about" aria-labelledby="about-settings">
         <SettingsHeading id="about-settings" title="About Habitivity" icon={Info}/>
         <p>App version {version}</p>
+        <p>Build {import.meta.env.VITE_APP_BUILD}</p>
       </section>
     </div>
   </div>

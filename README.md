@@ -23,12 +23,12 @@ Start with the [device setup instructions](SETUP.md) or the [project handoff](HA
    Every habit offers the same measurement options, including check-off, count, time, distance, steps, elevation, volume, and custom units. Choose **Specific date** under **Schedule**, then pick a calendar date. From **Habits**, select its date to jump directly to that day's check-in.
 3. In **Today**, use the week strip to select a date. Tap to check off a simple habit, enter a measured amount, or confirm zero for a limit or quit habit. A weekly goal shows the total so far, while each date retains its own entry.
 4. In **Progress**, view check-ins, active days, goals reached, and habits logged over 7 or 30 days. Choose one habit to see its calendar and correct entries. Use **Habits** to edit the next goal or archive the habit.
-5. When offline, look for **Pending sync** beside saved entries. Reopen the app online to sync. If both devices edit the same date, compare the two saved values and choose which to keep.
+5. When offline, look for **Pending sync** beside saved entries. Reopen the app online to sync. If both devices edit the same date, compare the two saved values and choose which to keep. If the server rejects an individual check-in, review it under **Check-ins that could not sync**. Other dates continue syncing.
 6. In **Habits**, choose **Export activity** to download a JSON copy of your habits, goals, and check-ins, including local changes still waiting to sync. The export works offline.
 
 On phones, use bottom navigation. On wider screens, use the sidebar. The main views are **Today**, **Habits**, **Progress**, **Arcade**, and **Settings**. Calendar cells use a label or symbol alongside color. Forms use visible labels, keyboard-accessible controls, and clear focus indicators.
 
-In **Settings**, choose a display name and avatar for your Today greeting, and control whether Today shows a shortcut to your daily challenge. These preferences are saved per account in the current browser. Settings also shows the app version, tracking time zone, and sync status. Export your activity there or from Habits. In a Supabase workspace, use **Sync now** to retry syncing and **Sign out** to end the session on that device.
+In **Settings**, choose a display name and avatar for your Today greeting, and control whether Today shows a shortcut to your daily challenge. These preferences are saved per account in the current browser. Settings also shows the app version, build, tracking time zone, and sync status. Export your activity there or from Habits. In a Supabase workspace, use **Sync now** to retry syncing and **Sign out** to end the session. On shared devices, **Remove data from this device** signs out and clears locally stored records, including unsynced changes.
 
 ## Goal and history rules
 

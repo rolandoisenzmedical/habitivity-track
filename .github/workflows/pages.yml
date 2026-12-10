@@ -25,6 +25,9 @@ jobs:
         id: pages
       - run: npm ci
       - run: npm test
+      - run: npx playwright-core install --with-deps chromium
+      - run: npm run build
+      - run: npm run test:browser
       - run: |
           if [[ -n "$VITE_SUPABASE_URL" || -n "$VITE_SUPABASE_PUBLISHABLE_KEY" ]]; then
             if [[ ! "$VITE_SUPABASE_URL" =~ ^https://[a-z0-9]+\.supabase\.co/?$ || ! "$VITE_SUPABASE_PUBLISHABLE_KEY" =~ ^sb_publishable_[A-Za-z0-9_-]+$ ]]; then

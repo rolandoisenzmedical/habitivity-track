@@ -1,12 +1,23 @@
 import { Timer } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-export function HabitTimer({ target, onUse }: { target: number; onUse: (minutes: number) => void }) {
-  const [mode, setMode] = useState<'stopwatch' | 'countdown'>('stopwatch')
-  const [length, setLength] = useState(String(Math.max(1, Math.min(180, Math.ceil(target)))))
-  const [started, setStarted] = useState<number | null>(null)
-  const [elapsed, setElapsed] = useState(0)
+type TimerDraft = { mode: 'stopwatch' | 'countdown'; length: string; started: number | null; elapsed: number }
+export const timerPrefix = (account: string) => 'habitivity.timer:' + account + ':'
+export const timerKey = (account: string, habit: string, day: string) => timerPrefix(account) + habit + ':' + day
+
+function readTimer(key: string): TimerDraft | null {
+  try { return JSON.parse(localStorage.getItem(key) ?? 'null') } catch { return null }
+}
+export function hasSavedTimer(key: string) { return readTimer(key) !== null }
+
+export function HabitTimer({ storageKey, target, onUse }: { storageKey: string; target: number; onUse: (minutes: number) => void }) {
+  const [saved] = useState(() => readTimer(storageKey))
+  const [mode, setMode] = useState(saved?.mode ?? 'stopwatch')
+  const [length, setLength] = useState(saved?.length ?? String(Math.max(1, Math.min(180, Math.ceil(target)))))
+  const [started, setStarted] = useState<number | null>(saved?.started ?? null)
+  const [elapsed, setElapsed] = useState(saved?.elapsed ?? 0)
   const [now, setNow] = useState(Date.now)
+  const [storageFailed, setStorageFailed] = useState(false)
   const limit = mode === 'countdown' ? Number(length) * 60_000 : Infinity
   const validLength = Number.isFinite(Number(length)) && Number(length) >= 1 && Number(length) <= 180
   const actual = Math.min(limit, elapsed + (started === null ? 0 : Math.max(0, now - started)))
@@ -14,6 +25,13 @@ export function HabitTimer({ target, onUse }: { target: number; onUse: (minutes:
   const complete = active && actual >= limit
   const seconds = mode === 'countdown' ? Math.ceil(Math.max(0, limit - actual) / 1000) : Math.floor(actual / 1000)
   const clock = Number.isFinite(seconds) ? String(Math.floor(seconds / 60)).padStart(2, '0') + ':' + String(seconds % 60).padStart(2, '0') : '00:00'
+
+  useEffect(() => {
+    try {
+      if (active) localStorage.setItem(storageKey, JSON.stringify({ mode, length, started, elapsed }))
+      else localStorage.removeItem(storageKey)
+    } catch { setStorageFailed(true) }
+  }, [storageKey, mode, length, started, elapsed, active])
 
   useEffect(() => {
     if (started === null || complete) return
@@ -57,10 +75,11 @@ export function HabitTimer({ target, onUse }: { target: number; onUse: (minutes:
         {active && <><button type="button" disabled={actual < 600} onClick={() => {
           const total = Math.min(limit, elapsed + (started === null ? 0 : Math.max(0, Date.now() - started)))
           onUse(Math.round(total / 600) / 100)
-          reset()
+          setElapsed(total)
+          setStarted(null)
         }}>Use elapsed time</button><button type="button" onClick={reset}>Discard timer</button></>}
       </div>
-      <p>Review the minutes before saving. Closing this check-in discards the timer.</p>
+      <p>{storageFailed ? 'This browser could not save the timer. Keep this check-in open.' : 'The timer stays on this device until you save or discard it.'}</p>
     </div>
   </details>
 }

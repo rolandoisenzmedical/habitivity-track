@@ -12,7 +12,8 @@ export function rememberOwner(owner: string | null) {
   else localStorage.removeItem(offlineKey)
 }
 type PendingChange = Change & { attempted?: true }
-export type Store = { zone: string; habits: Habit[]; logs: Log[]; conflicts: Conflict[]; queue: PendingChange[] }
+type RejectedChange = Change & { reason: string }
+export type Store = { zone: string; habits: Habit[]; logs: Log[]; conflicts: Conflict[]; queue: PendingChange[]; rejected?: RejectedChange[] }
 export const emptyStore = (): Store => ({ zone: deviceZone, habits: [], logs: [], conflicts: [], queue: [] })
 
 function access<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
@@ -35,10 +36,16 @@ export async function load(account: string): Promise<Store> {
 export async function persist(account: string, state: Store) {
   await access('readwrite', store => store.put(state, account))
 }
+export async function removeAccountCache(account: string) {
+  await access('readwrite', store => store.delete(account))
+}
+class RequestError extends Error {
+  constructor(message: string, readonly code: string) { super(message) }
+}
 export async function rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
   if (!remote) throw new Error('Cloud sync is unavailable.')
   const { data, error } = await remote.rpc(name, args).abortSignal(AbortSignal.timeout(12_000))
-  if (error) throw new Error(error.message)
+  if (error) throw new RequestError(error.message, error.code)
   return data as T
 }
 export function withLog(logs: Log[], log: Log) {
@@ -64,7 +71,27 @@ export async function sync(account: string) {
     }
     const { id, habit, day, value, base } = pending
     const change = { id, habit, day, value, base }
-    const result = await rpc<{ log?: Log; conflict?: Conflict }>('daymark_write_log', { change })
+    let result: { log?: Log; conflict?: Conflict }
+    try {
+      result = await rpc('daymark_write_log', { change })
+    } catch (error) {
+      // Authentication, connectivity, and unknown failures keep their operation IDs for retry.
+      if (!(error instanceof RequestError) || !(
+        /^22[0-9A-Z]{3}$/.test(error.code) ||
+        (error.code === 'P0001' && ['Invalid check-in.', 'Habit is unavailable.'].includes(error.message))
+      )) throw error
+      const latest = await load(account)
+      local = {
+        ...latest,
+        queue: latest.queue.filter(item => item.id !== change.id),
+        rejected: [...(latest.rejected ?? []), {
+          ...change,
+          reason: error.message === 'Habit is unavailable.' ? error.message : 'The server rejected this check-in value.',
+        }],
+      }
+      await persist(account, local)
+      continue
+    }
     const latest = await load(account)
     const accepted = result.log
     const conflict = result.conflict
@@ -80,9 +107,9 @@ export async function sync(account: string) {
     }
     await persist(account, local)
   }
-  const cloud = await rpc<Omit<Store, 'queue'>>('daymark_snapshot', { zone: local.zone })
+  const cloud = await rpc<Omit<Store, 'queue' | 'rejected'>>('daymark_snapshot', { zone: local.zone })
   const latest = await load(account)
-  const next = { ...cloud, queue: latest.queue }
+  const next = { ...cloud, queue: latest.queue, rejected: latest.rejected }
   await persist(account, next)
   if ((await remote?.auth.getSession())?.data.session?.user.id === account) rememberOwner(account)
   return next
@@ -95,6 +122,7 @@ export function exportActivity(state: Store) {
     timeZone: state.zone,
     habits: state.habits,
     checkIns: displayedLogs(state).filter(log => log.value !== null).map(({ habit, day, value }) => ({ habit, day, value })),
+    rejectedCheckIns: state.rejected ?? [],
   }
   const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }))
   const link = document.createElement('a')

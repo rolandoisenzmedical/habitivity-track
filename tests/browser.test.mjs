@@ -6,7 +6,8 @@ import { build, preview } from 'vite'
 import { testDatabase } from './postgres-fixture.mjs'
 
 const browserOptions = process.env.HABIT_BROWSER_PATH
-  ? { executablePath: process.env.HABIT_BROWSER_PATH } : { channel: 'msedge' }
+  ? { executablePath: process.env.HABIT_BROWSER_PATH }
+  : process.platform === 'linux' ? {} : { channel: 'msedge' }
 
 test('create habits, log, edit history, and reopen the installed shell offline', { timeout: 45_000 }, async t => {
   let unavailable = false
@@ -38,6 +39,7 @@ test('create habits, log, edit history, and reopen the installed shell offline',
     await page.getByRole('link', { name: 'Settings' }).click()
     await page.getByRole('heading', { name: 'About Habitivity' }).waitFor()
     await page.getByText(/App version \d+\.\d+\.\d+/).waitFor()
+    await page.getByText(/^Build /).waitFor()
     assert.equal(await page.getByRole('button', { name: 'Sign out' }).count(), 0)
     await page.getByLabel('Display name').fill('Trail Walker')
     await page.getByLabel('Avatar', { exact: true }).selectOption('Mountain')
@@ -94,12 +96,16 @@ test('create habits, log, edit history, and reopen the installed shell offline',
     await page.getByText('Use a timer', { exact: true }).click()
     await page.getByRole('button', { name: 'Start timer' }).click()
     await page.getByRole('button', { name: 'Pause timer' }).click()
+    await page.getByRole('button', { name: 'Close dialog' }).click()
+    await page.reload()
+    await page.getByRole('button', { name: 'Log Limit scrolling' }).click()
     await page.getByRole('button', { name: 'Resume timer' }).click()
     await page.getByRole('button', { name: 'Use elapsed time' }).click()
     assert.ok(Number(await page.getByLabel('Recorded value').inputValue()) > 0)
-    await page.getByLabel('Recorded value').fill('30')
+    await page.getByLabel('Recorded value').fill('28')
     await page.getByRole('button', { name: 'Save check-in' }).click()
     await page.getByRole('article').filter({ hasText: 'Limit scrolling' }).getByText('Done', { exact: true }).waitFor()
+    await page.getByText('2 min remaining · day ends at midnight').waitFor()
     await page.getByRole('button', { name: 'Log Limit scrolling' }).click()
     await page.getByLabel('Recorded value').fill('31')
     await page.getByRole('button', { name: 'Save check-in' }).click()
@@ -112,7 +118,7 @@ test('create habits, log, edit history, and reopen the installed shell offline',
     await page.getByLabel('Habit', { exact: true }).selectOption({ label: 'Limit scrolling' })
     await page.getByRole('button', { name: /Over limit, recorded 31/ }).click()
     await page.getByRole('button', { name: 'Confirm zero' }).click()
-    await page.getByRole('button', { name: /Done, recorded 0/ }).waitFor()
+    await page.getByRole('button', { name: /Period open, recorded 0/ }).waitFor()
     await page.getByRole('link', { name: 'Today' }).focus()
     await page.keyboard.press('Enter')
     await page.getByRole('heading', { name: 'Daily check-in' }).waitFor()
@@ -227,9 +233,10 @@ test('two browser profiles queue and reconcile check-ins against PostgreSQL', { 
   }
   let transaction = Promise.resolve()
   const startProfile = async width => {
-    const context = await browser.newContext({ viewport: { width, height: 850 }, timezoneId: 'UTC' })
+    const context = await browser.newContext({ viewport: { width, height: width === 414 ? 896 : 850 }, hasTouch: width === 414, timezoneId: 'UTC' })
     let disconnected = false
     let dropWriteResponse = false
+    let rejectWrite = false
     await context.addInitScript(({ origin, key, session }) => {
       if (location.origin !== origin || localStorage.getItem('test-started')) return
       localStorage.setItem(key, JSON.stringify(session))
@@ -249,6 +256,10 @@ test('two browser profiles queue and reconcile check-ins against PostgreSQL', { 
       if (endpoint === '/auth/v1/logout') return route.fulfill({ status: 204, headers })
       const name = endpoint.split('daymark_')[1]
       if (!session || !Object.hasOwn(requests, name)) return route.fulfill({ status: 401, headers })
+      if (rejectWrite && name === 'write_log') {
+        rejectWrite = false
+        return route.fulfill({ status: 400, headers, json: { code: 'P0001', message: 'Invalid check-in.' } })
+      }
       try {
         const query = transaction.then(async () => {
           await useAccount(session.user.id)
@@ -271,14 +282,23 @@ test('two browser profiles queue and reconcile check-ins against PostgreSQL', { 
     return {
       page,
       dropNextWriteResponse() { dropWriteResponse = true },
+      rejectNextWrite() { rejectWrite = true },
       async setOffline(value) { disconnected = value; await context.setOffline(value) },
     }
   }
-  const phone = await startProfile(375)
+  const phone = await startProfile(414)
   await phone.page.getByRole('button', { name: 'New habit', exact: true }).click()
   await phone.page.getByText('Use a template', { exact: true }).click()
   await phone.page.getByLabel('Start from a template').selectOption('Read')
   await phone.page.getByRole('button', { name: 'Save habit' }).click()
+  await phone.page.getByRole('button', { name: 'Log Read' }).waitFor()
+  // Give the test habit a previous scheduled day without depending on the wall clock.
+  await db.exec(`reset role;
+    update daymark.goal
+    set effective = effective - 1,
+        settings = jsonb_set(settings, '{effective}', to_jsonb(effective - 1))
+  `)
+  await phone.page.reload()
   await phone.page.getByRole('button', { name: 'Log Read' }).waitFor()
   assert.equal(await phone.page.getByRole('article').filter({ hasText: 'Read' }).locator('.lucide-book-open').count(), 1)
   await phone.page.waitForFunction(() => navigator.serviceWorker.controller !== null)
@@ -326,13 +346,47 @@ test('two browser profiles queue and reconcile check-ins against PostgreSQL', { 
   await phone.page.getByRole('link', { name: 'Arcade' }).click()
   await phone.page.getByText('19 / 20 pages', { exact: true }).waitFor()
   assert.equal(await phone.page.getByRole('progressbar', { name: 'Weekly quest progress' }).getAttribute('aria-valuenow'), '0')
+  await phone.page.getByRole('link', { name: 'Today' }).click()
+  await phone.page.getByText('19 / 20', { exact: true }).waitFor()
+  await phone.setOffline(true)
+  await record(phone.page, 20)
+  const yesterday = new Date(Date.now() - 86_400_000)
+  const yesterdayLabel = new Intl.DateTimeFormat('en-US', { dateStyle: 'full', timeZone: 'UTC' }).format(yesterday)
+  const yesterdayButton = phone.page.getByRole('button', { name: yesterdayLabel, exact: true })
+  if (!(await yesterdayButton.isVisible())) await phone.page.getByRole('button', { name: 'Previous week' }).click()
+  await yesterdayButton.click()
+  await record(phone.page, 8)
+  phone.rejectNextWrite()
+  await phone.setOffline(false)
+  const rejected = phone.page.getByRole('region', { name: 'Check-ins that could not sync' })
+  await rejected.getByText(/Could not sync the value 20/).waitFor()
+  await phone.page.getByText(/20 pages.*Pending sync/).waitFor({ state: 'hidden' })
+  const snapshot = await rpc('snapshot', 'UTC')
+  assert.ok(snapshot.logs.some(log => log.day === yesterday.toISOString().slice(0, 10) && log.value === 8))
+  await phone.page.reload()
+  await rejected.getByText(/Could not sync the value 20/).waitFor()
+  await rejected.getByRole('button', { name: 'Edit check-in' }).click()
+  assert.equal(await phone.page.getByLabel('Recorded value').inputValue(), '20')
+  await phone.page.getByRole('button', { name: 'Save check-in' }).click()
+  await rejected.waitFor({ state: 'hidden' })
   assert.equal(await desktop.page.getByRole('button', { name: 'Sign out' }).count(), 0)
   await desktop.page.getByRole('link', { name: 'Settings' }).click()
   await desktop.page.getByLabel('Display name').fill('Private profile')
   await desktop.page.getByRole('button', { name: 'Save settings' }).click()
   await desktop.page.getByText('Settings saved.').waitFor()
-  await desktop.page.getByRole('button', { name: 'Sign out' }).click()
+  await desktop.page.getByRole('button', { name: 'Remove data from this device' }).click()
+  await desktop.page.getByText(/Unsynced changes will be lost/).waitFor()
+  await desktop.page.getByRole('button', { name: 'Remove data and sign out' }).click()
   await desktop.page.getByRole('button', { name: 'Continue with Google' }).waitFor()
+  await desktop.page.waitForFunction(async owner => {
+    if (localStorage.getItem('habitivity.settings:' + owner)) return false
+    const open = indexedDB.open('daymark', 1)
+    const db = await new Promise(resolve => { open.onsuccess = () => resolve(open.result) })
+    const request = db.transaction('accounts').objectStore('accounts').get(owner)
+    const cached = await new Promise(resolve => { request.onsuccess = () => resolve(request.result) })
+    db.close()
+    return cached === undefined
+  }, owner)
   await desktop.page.evaluate(({ key, session }) => localStorage.setItem(key, JSON.stringify(session)), {
     key: storageKey, session: sessions.get('test-' + other),
   })
